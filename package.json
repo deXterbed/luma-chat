@@ -8,6 +8,7 @@
     "dev": "tauri dev",
     "build:vite": "vite build",
     "build": "tauri build --ci",
+    "sign": "node scripts/sign-bundles.mjs",
     "preview": "vite preview",
     "test": "vitest",
     "test:run": "vitest run",

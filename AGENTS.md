@@ -13,6 +13,7 @@ Deeper material loads on demand: task procedures in `.agents/skills/`, subsystem
 ```bash
 npm run dev        # Start Vite dev server + Tauri dev window (hot reload)
 npm run build      # Vite production build → Tauri bundler
+npm run sign       # Re-sign the last build's installers (no compile, no bundling)
 npm run dev:vite   # Vite dev server only (for browser-based dev)
 npm run build:vite # Vite production build only
 npm test           # Vitest in watch mode (jsdom, Tauri APIs mocked)
@@ -44,7 +45,8 @@ fully green on a config that cannot build. Run a build after touching `bundle`.
 anyway; `npm run build` passes `--ci` to supply the empty password. A space is rejected as a wrong password and
 Windows cannot hold an empty env var, so fix the prompt with `--ci`, not the environment. Trap: `tauri signer
 sign` does not path-detect that variable (only `build`/`bundle` do), so it reports a bogus "Invalid symbol 58"
-base64 error when handed a path.
+base64 error when handed a path, and refuses to combine with `-f` while that variable is set. `npm run sign`
+strips it and re-signs the last build's installers in place.
 
 ### Prerequisites
 
