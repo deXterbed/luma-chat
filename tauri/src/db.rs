@@ -64,6 +64,11 @@ pub struct SideChat {
     pub id: String,
     pub model: String,
     pub messages: Vec<Message>,
+    // Generated from the side chat's first message once its first answer lands
+    // (see `set_side_chat_title`). None until then, so the pane header can say
+    // "Side Chat" instead of showing an empty title.
+    #[serde(default)]
+    pub title: Option<String>,
     // The side chat this one was branched from, if any. None means its
     // context is the main session chat (the original/default behavior).
     #[serde(rename = "parentSideChatId", default)]
@@ -237,6 +242,13 @@ const MIGRATIONS: &[fn(&Connection)] = &[
             .ok();
         }
     },
+    // Generated side-chat titles. NULL = not named yet (the pane header falls
+    // back to "Side Chat"), which is the state every existing row and every
+    // brand-new tab is in until its first answer is titled.
+    |conn| {
+        conn.execute_batch("ALTER TABLE side_chats ADD COLUMN title TEXT")
+            .ok();
+    },
 ];
 
 fn run_migrations(conn: &Connection) {
@@ -358,7 +370,7 @@ impl Database {
                 // Load side chat stubs
                 let mut sc_stmt = conn
                     .prepare(
-                        "SELECT id, model, parent_side_chat_id, web_search FROM side_chats WHERE session_id = ? ORDER BY position",
+                        "SELECT id, model, title, parent_side_chat_id, web_search FROM side_chats WHERE session_id = ? ORDER BY position",
                     )
                     .unwrap();
                 s.side_chats = sc_stmt
@@ -367,8 +379,9 @@ impl Database {
                             id: row.get(0)?,
                             model: row.get(1)?,
                             messages: vec![],
-                            parent_side_chat_id: row.get(2)?,
-                            web_search: row.get::<_, Option<i64>>(3)?.map(|v| v != 0),
+                            title: row.get(2)?,
+                            parent_side_chat_id: row.get(3)?,
+                            web_search: row.get::<_, Option<i64>>(4)?.map(|v| v != 0),
                         })
                     })
                     .unwrap()
@@ -419,7 +432,7 @@ impl Database {
 
         let side_chats: Vec<SideChat> = {
             let mut sc_stmt = conn
-                .prepare("SELECT id, model, parent_side_chat_id, web_search FROM side_chats WHERE session_id = ? ORDER BY position")
+                .prepare("SELECT id, model, title, parent_side_chat_id, web_search FROM side_chats WHERE session_id = ? ORDER BY position")
                 .unwrap();
 
             sc_stmt
@@ -428,12 +441,13 @@ impl Database {
                         row.get::<_, String>(0)?,
                         row.get::<_, String>(1)?,
                         row.get::<_, Option<String>>(2)?,
-                        row.get::<_, Option<i64>>(3)?.map(|v| v != 0),
+                        row.get::<_, Option<String>>(3)?,
+                        row.get::<_, Option<i64>>(4)?.map(|v| v != 0),
                     ))
                 })
                 .unwrap()
                 .filter_map(|r| r.ok())
-                .map(|(sc_id, model, parent_side_chat_id, web_search)| {
+                .map(|(sc_id, model, title, parent_side_chat_id, web_search)| {
                     let mut msg_stmt = conn
                         .prepare("SELECT id, role, content, images, tool_calls, files, thinking, position FROM side_chat_messages WHERE side_chat_id = ? ORDER BY position")
                         .unwrap();
@@ -459,7 +473,7 @@ impl Database {
                         .filter_map(|r| r.ok())
                         .collect();
 
-                    SideChat { id: sc_id, model, messages, parent_side_chat_id, web_search }
+                    SideChat { id: sc_id, model, messages, title, parent_side_chat_id, web_search }
                 })
                 .collect()
         };
@@ -526,6 +540,12 @@ impl Database {
                     sc.parent_side_chat_id.as_deref(),
                     sc.web_search,
                 );
+                // Restore the generated title too. The upsert deliberately
+                // doesn't carry it (normal updates must not clobber it), so a
+                // restore has to write it on its own.
+                if let Some(title) = &sc.title {
+                    self.set_side_chat_title(&sc.id, title);
+                }
                 self.save_side_chat_messages(&sc.id, &sc.messages);
             }
             self.set_active_side_chat(&s.id, s.active_side_chat_id.as_deref());
@@ -566,6 +586,18 @@ impl Database {
 
     pub fn set_side_chat_web_search(&self, id: &str, enabled: bool) {
         self.set_web_search("side_chats", id, enabled);
+    }
+
+    /// Generated side-chat titles. Deliberately separate from
+    /// `upsert_side_chat` (which is called on creation and on model changes), so
+    /// an upsert can never clobber a title that was just generated.
+    pub fn set_side_chat_title(&self, id: &str, title: &str) {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE side_chats SET title = ?1 WHERE id = ?2",
+            params![title, id],
+        )
+        .ok();
     }
 
     /// Deliberately separate from `save_session`: a title or model edit must
@@ -1065,6 +1097,7 @@ mod tests {
             .unwrap();
         conn.execute_batch("SELECT parent_side_chat_id FROM side_chats")
             .unwrap();
+        conn.execute_batch("SELECT title FROM side_chats").unwrap();
 
         // Re-running must be a no-op: dropping the column would make a
         // re-attempted ALTER TABLE crash this test (it isn't wrapped in
@@ -1235,5 +1268,59 @@ mod tests {
         assert_eq!(after.updated_at, before);
 
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    // Side-chat titles are written by their own command, not by
+    // `upsert_side_chat`, and have to survive every load path plus a backup
+    // round-trip — the point of persisting them is that the pane header still
+    // shows the name after a restart.
+    #[test]
+    fn side_chat_title_round_trips_and_survives_upsert() {
+        let dir = std::env::temp_dir().join(format!("luma_side_title_test_{}", std::process::id()));
+        let db = Database::new(dir.clone());
+
+        db.save_session("s1", "Main", "llama3", None);
+        db.upsert_side_chat("s1", "sc1", "llama3", 0, None, None);
+        db.set_side_chat_title("sc1", "First Side Title");
+
+        // Both the startup stubs and the full session load carry it.
+        let stubs = db.load_sessions();
+        assert_eq!(
+            stubs[0].side_chats[0].title.as_deref(),
+            Some("First Side Title")
+        );
+        let data = db.load_session_messages("s1");
+        assert_eq!(
+            data.side_chats[0].title.as_deref(),
+            Some("First Side Title")
+        );
+
+        // A model/web-search upsert (the paths that call `upsert_side_chat`)
+        // must not clobber it.
+        db.upsert_side_chat("s1", "sc1", "llama3:70b", 0, None, Some(true));
+        assert_eq!(
+            db.load_session_messages("s1").side_chats[0]
+                .title
+                .as_deref(),
+            Some("First Side Title")
+        );
+
+        // Backup round-trip.
+        let exported = db.export_all();
+        let dir2 = std::env::temp_dir().join(format!(
+            "luma_side_title_import_test_{}",
+            std::process::id()
+        ));
+        let db2 = Database::new(dir2.clone());
+        db2.import_all(&exported);
+        assert_eq!(
+            db2.load_session_messages("s1").side_chats[0]
+                .title
+                .as_deref(),
+            Some("First Side Title")
+        );
+
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::remove_dir_all(&dir2).ok();
     }
 }

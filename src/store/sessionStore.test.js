@@ -20,6 +20,7 @@ vi.mock("../lib/db", () => ({
     upsertSideChat: vi.fn().mockResolvedValue(undefined),
     saveSideChatMessages: vi.fn().mockResolvedValue(undefined),
     setActiveSideChat: vi.fn().mockResolvedValue(undefined),
+    setSideChatTitle: vi.fn().mockResolvedValue(undefined),
     deleteSideChat: vi.fn().mockResolvedValue(undefined),
   },
 }));
@@ -347,6 +348,98 @@ describe("sessionStore", () => {
 
       expect(ok).toBe(false);
       expect(store.getState().chatSessions[0].title).toBe("keep me");
+    });
+  });
+
+  describe("titleFromFirstMessage", () => {
+    beforeEach(() => {
+      streamChatMock.mockReset();
+      useSettingsStore.setState({ defaultModel: "default-model" });
+    });
+
+    it("renames the main session from its opening message", async () => {
+      streamChatMock.mockImplementation(async ({ onDone }) =>
+        onDone("Opening Title"),
+      );
+      store.setState({
+        chatSessions: [
+          { id: "s1", title: "what is rag", model: "m1", messages: [] },
+        ],
+      });
+
+      const ok = await store.getState().titleFromFirstMessage({
+        sessionId: "s1",
+        sideChatId: null,
+        model: "m1",
+        text: "what is rag",
+      });
+
+      expect(ok).toBe(true);
+      expect(store.getState().chatSessions[0].title).toBe("Opening Title");
+      const sent = streamChatMock.mock.calls[0][0].messages[1].content;
+      expect(sent).toContain("what is rag");
+    });
+
+    it("renames the side chat it belongs to, not the session", async () => {
+      streamChatMock.mockImplementation(async ({ onDone }) =>
+        onDone("Side Title"),
+      );
+      store.setState({
+        chatSessions: [
+          {
+            id: "s1",
+            title: "Main title",
+            model: "m1",
+            sideChats: [{ id: "sc1", model: "m1", messages: [], title: null }],
+          },
+        ],
+      });
+
+      await store.getState().titleFromFirstMessage({
+        sessionId: "s1",
+        sideChatId: "sc1",
+        model: "m1",
+        text: "side question",
+      });
+
+      const sess = store.getState().chatSessions[0];
+      expect(sess.title).toBe("Main title");
+      expect(sess.sideChats[0].title).toBe("Side Title");
+      expect(db.setSideChatTitle).toHaveBeenCalledWith("sc1", "Side Title");
+    });
+
+    it("does nothing without a message", async () => {
+      store.setState({
+        chatSessions: [{ id: "s1", title: "keep", model: "m1", messages: [] }],
+      });
+
+      const ok = await store.getState().titleFromFirstMessage({
+        sessionId: "s1",
+        sideChatId: null,
+        model: "m1",
+        text: "   ",
+      });
+
+      expect(ok).toBe(false);
+      expect(streamChatMock).not.toHaveBeenCalled();
+      expect(store.getState().chatSessions[0].title).toBe("keep");
+    });
+
+    it("keeps the old title when the call fails", async () => {
+      streamChatMock.mockRejectedValue(new Error("offline"));
+      store.setState({
+        chatSessions: [{ id: "s1", title: "keep", model: "m1", messages: [] }],
+      });
+
+      const ok = await store.getState().titleFromFirstMessage({
+        sessionId: "s1",
+        sideChatId: null,
+        model: "m1",
+        text: "what is rag",
+      });
+
+      expect(ok).toBe(false);
+      expect(store.getState().chatSessions[0].title).toBe("keep");
     });
   });
 

@@ -176,6 +176,13 @@ pub fn set_side_chat_web_search(db: State<Database>, side_chat_id: String, enabl
     db.set_side_chat_web_search(&side_chat_id, enabled);
 }
 
+/// Persist a side chat's generated title. Separate from `upsert_side_chat` so
+/// an update that carries model/web-search can never clobber it.
+#[tauri::command]
+pub fn set_side_chat_title(db: State<Database>, side_chat_id: String, title: String) {
+    db.set_side_chat_title(&side_chat_id, &title);
+}
+
 #[tauri::command]
 pub fn delete_side_chat(db: State<Database>, id: String) {
     db.delete_side_chat(&id);

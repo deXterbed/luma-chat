@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { renderHook, act } from "@testing-library/react";
+import { renderHook, act, waitFor } from "@testing-library/react";
 
 // A stand-in for the real `streamChat` that never settles on its own. It
 // records the options it was given so a test can hold a run open, replace the
@@ -19,6 +19,7 @@ vi.mock("../lib/ollama", async (importOriginal) => ({
 import { useStreamingChat } from "./useStreamingChat";
 import { useMainChat } from "../store/chatStore";
 import { useSessionStore } from "../store/sessionStore";
+import { useSettingsStore } from "../store/settingsStore";
 import { db } from "../lib/db";
 
 // Switching sessions (or starting a new chat) while a run is in flight used to
@@ -85,6 +86,110 @@ describe("attached text files", () => {
     const lastUser = messages.filter((m) => m.role === "user").at(-1);
     expect(lastUser.content).toContain("here");
     expect(lastUser.content).toContain("--- notes.md ---\n# Hi");
+  });
+});
+
+// A chat names itself once, after its first answer. Two separate inferences
+// ride on the completion (follow-up chips and the title), so these tests pick
+// the title call out by its prompt rather than by call order.
+describe("automatic titles", () => {
+  let answerOnDone = null;
+
+  const titleCalls = () =>
+    streamChatMock.mock.calls.filter(([opts]) =>
+      opts.messages?.[0]?.content?.includes("You name chat conversations"),
+    );
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    vi.spyOn(db, "saveMessages").mockResolvedValue(undefined);
+    vi.spyOn(db, "saveSession").mockResolvedValue(undefined);
+    vi.spyOn(db, "updateSessionActivity").mockResolvedValue(undefined);
+    useSettingsStore.setState({ defaultModel: "test-model" });
+    streamChatMock.mockReset();
+    answerOnDone = null;
+    streamChatMock.mockImplementation(({ signal, onDone }) => {
+      // Hold the answer open; anything fired after it (chips, title) resolves
+      // immediately so the test can observe the write.
+      if (!answerOnDone) {
+        answerOnDone = onDone;
+        return new Promise((_resolve, reject) => {
+          signal?.addEventListener("abort", () => reject(new Error("aborted")));
+        });
+      }
+      onDone("Generated Title");
+      return Promise.resolve();
+    });
+    useMainChat.getState().loadMessages([], "", []);
+    useSessionStore.setState({ activeChatId: null, chatSessions: [] });
+  });
+
+  it("names a new chat from its first message after the answer lands", async () => {
+    const { result } = renderHook(() =>
+      useStreamingChat({
+        store: useMainChat,
+        sessionId: null,
+        webSearchEnabled: false,
+        thinkingEnabled: false,
+      }),
+    );
+
+    await act(async () => {
+      result.current.handleSend("what is rag");
+    });
+    await act(async () => {
+      answerOnDone("an answer");
+    });
+
+    await waitFor(() =>
+      expect(useSessionStore.getState().chatSessions[0]?.title).toBe(
+        "Generated Title",
+      ),
+    );
+    expect(titleCalls()).toHaveLength(1);
+    expect(titleCalls()[0][0].messages[1].content).toContain("what is rag");
+  });
+
+  it("does not re-title a chat that already had messages", async () => {
+    useSessionStore.setState({
+      activeChatId: "A",
+      chatSessions: [
+        {
+          id: "A",
+          title: "Existing",
+          model: "test-model",
+          messages: [{ id: "a1", role: "user", content: "earlier" }],
+          sideChats: [],
+          updated_at: 1,
+        },
+      ],
+    });
+    useMainChat
+      .getState()
+      .loadMessages(
+        [{ id: "a1", role: "user", content: "earlier" }],
+        "test-model",
+        [],
+      );
+
+    const { result } = renderHook(() =>
+      useStreamingChat({
+        store: useMainChat,
+        sessionId: "A",
+        webSearchEnabled: false,
+        thinkingEnabled: false,
+      }),
+    );
+
+    await act(async () => {
+      result.current.handleSend("a follow up");
+    });
+    await act(async () => {
+      answerOnDone("an answer");
+    });
+
+    expect(titleCalls()).toHaveLength(0);
+    expect(useSessionStore.getState().chatSessions[0].title).toBe("Existing");
   });
 });
 

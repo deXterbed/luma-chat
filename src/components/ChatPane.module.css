@@ -27,6 +27,12 @@
     color: var(--text-faint);
     text-transform: uppercase;
     letter-spacing: 0.1em;
+    /* Generated titles can be long; the header truncates rather than pushing
+       the pane's controls off the edge. */
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .headerLabelCompact {
@@ -37,6 +43,7 @@
     display: flex;
     align-items: center;
     gap: 6px;
+    min-width: 0;
 }
 
 .deleteBtn {
@@ -81,6 +88,7 @@
     display: flex;
     align-items: center;
     gap: 8px;
+    flex-shrink: 0;
 }
 
 /* The attached folders, one chip each, plus the button that adds another.

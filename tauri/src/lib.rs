@@ -68,6 +68,7 @@ pub fn run() {
             commands::save_side_chat_messages,
             commands::set_active_side_chat,
             commands::set_side_chat_web_search,
+            commands::set_side_chat_title,
             commands::delete_side_chat,
             commands::load_custom_models,
             commands::add_custom_model,

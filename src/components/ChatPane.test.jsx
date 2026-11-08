@@ -328,3 +328,64 @@ describe("ChatPane attaching project folders", () => {
     expect(screen.queryByText("web")).not.toBeInTheDocument();
   });
 });
+
+// The header used to be a static "Main Chat" / "Side Chat" label. It now names
+// the conversation with its generated title once one exists, and a side chat
+// must never borrow the main chat's name.
+describe("ChatPane header title", () => {
+  beforeEach(() => {
+    useSettingsStore.setState({ hydrated: true, webSearchDefault: false });
+    vi.restoreAllMocks();
+    vi.spyOn(db, "saveSession").mockResolvedValue(undefined);
+    vi.spyOn(db, "setSessionWebSearch").mockResolvedValue(undefined);
+    vi.spyOn(db, "setSideChatWebSearch").mockResolvedValue(undefined);
+  });
+
+  it("shows the session title instead of the static label", () => {
+    useSessionStore.setState({
+      chatSessions: [
+        { id: "s1", title: "LLM Layers Explained", model: "m", sideChats: [] },
+      ],
+    });
+    render(
+      <ChatPane store={createChatStore("header-main")} sessionId="s1" label="Main Chat" />,
+    );
+
+    expect(screen.getByText("LLM Layers Explained")).toBeInTheDocument();
+    expect(screen.queryByText("Main Chat")).not.toBeInTheDocument();
+  });
+
+  it("falls back to the label before the chat has a title", () => {
+    useSessionStore.setState({ chatSessions: [] });
+    render(
+      <ChatPane store={createChatStore("header-empty")} sessionId={null} label="Main Chat" />,
+    );
+
+    expect(screen.getByText("Main Chat")).toBeInTheDocument();
+  });
+
+  it("shows a side chat's own title, never the session's", () => {
+    useSessionStore.setState({
+      chatSessions: [
+        {
+          id: "s1",
+          title: "Main title",
+          model: "m",
+          sideChats: [{ id: "sc1", title: "Side title", messages: [] }],
+        },
+      ],
+    });
+    render(
+      <ChatPane
+        store={createChatStore("header-side")}
+        sessionId="s1"
+        sideChatId="sc1"
+        isSideChat
+        label="Side Chat"
+      />,
+    );
+
+    expect(screen.getByText("Side title")).toBeInTheDocument();
+    expect(screen.queryByText("Main title")).not.toBeInTheDocument();
+  });
+});

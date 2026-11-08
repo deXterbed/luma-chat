@@ -10,6 +10,23 @@ import {
 } from "./chatStore";
 import { useSettingsStore } from "./settingsStore";
 
+// One focused inference whose only job is the title (see `chatTitle.js`).
+// Shared by the manual regenerate and the automatic naming after a chat's
+// first answer.
+async function requestTitle(model, messages) {
+  let raw = "";
+  await streamChat({
+    model,
+    messages: buildTitleMessages(messages),
+    tools: [],
+    think: false,
+    onDone: (full) => {
+      raw = full;
+    },
+  });
+  return parseTitle(raw);
+}
+
 export const useSessionStore = create((set, get) => ({
   chatSessions: [],
   activeChatId: null,
@@ -144,22 +161,37 @@ export const useSessionStore = create((set, get) => ({
     const model = sess.model || useSettingsStore.getState().defaultModel;
     if (!model) return false;
     try {
-      let raw = "";
-      await streamChat({
-        model,
-        messages: buildTitleMessages(transcript),
-        tools: [],
-        think: false,
-        onDone: (full) => {
-          raw = full;
-        },
-      });
-      const title = parseTitle(raw);
+      const title = await requestTitle(model, transcript);
       if (!title) return false;
       get().updateChatSession(id, { title });
       return true;
     } catch {
       // Renaming is a convenience; a failed call leaves the old title alone.
+      return false;
+    }
+  },
+
+  // Name a chat from its opening message once its first answer lands. Called
+  // from `useStreamingChat`'s onDone, fire-and-forget: a title never delays or
+  // fails a reply. `sideChatId` scopes the rename to a side chat, which owns
+  // its title; otherwise the main session is renamed.
+  titleFromFirstMessage: async ({ sessionId, sideChatId, model, text }) => {
+    const content = (text ?? "").trim();
+    if (!sessionId || !content) return false;
+    const modelName = model || useSettingsStore.getState().defaultModel;
+    if (!modelName) return false;
+    try {
+      const title = await requestTitle(modelName, [
+        { role: "user", content },
+      ]);
+      if (!title) return false;
+      if (sideChatId) {
+        get().updateSideChat(sessionId, sideChatId, { title });
+      } else {
+        get().updateChatSession(sessionId, { title });
+      }
+      return true;
+    } catch {
       return false;
     }
   },
@@ -226,7 +258,7 @@ export const useSessionStore = create((set, get) => ({
           ...sess,
           sideChats: [
             ...(sess.sideChats || []),
-            { id, model: finalModel, messages: [], parentSideChatId },
+            { id, model: finalModel, messages: [], title: null, parentSideChatId },
           ],
           activeSideChatId: id,
         };
@@ -252,6 +284,7 @@ export const useSessionStore = create((set, get) => ({
       db.saveSideChatMessages(sideChatId, updates.messages);
       get().bumpSessionActivity(sessionId);
     }
+    if (updates.title) db.setSideChatTitle(sideChatId, updates.title);
     if (updates.model)
       db.upsertSideChat(sessionId, { id: sideChatId, model: updates.model }, 0);
   },

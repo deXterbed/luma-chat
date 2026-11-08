@@ -33,6 +33,8 @@ export const db = {
     invoke("set_session_web_search", { sessionId: sid, enabled }).catch(noop),
   setSideChatWebSearch: (scid, enabled) =>
     invoke("set_side_chat_web_search", { sideChatId: scid, enabled }).catch(noop),
+  setSideChatTitle: (scid, title) =>
+    invoke("set_side_chat_title", { sideChatId: scid, title }).catch(noop),
   updateSessionActivity: (id) =>
     invoke("update_session_activity", { id }).catch(noop),
   saveMessages: (sid, msgs) =>

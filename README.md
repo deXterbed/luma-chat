@@ -13,7 +13,7 @@ A research workbench for deep-dive topic exploration, built as a dual-pane deskt
 - **Dual-pane layout** — main chat on the left, resizable side panel on the right
 - **Resizable side panel** — drag the divider to resize
 - **Sidebar** — session list with persistent history
-- **Renamable chat titles** — hover a chat in the sidebar for a pencil (rename in place) or a refresh icon that regenerates the title with one short model call based on the chat's first message. `Enter` saves, `Esc` cancels
+- **Chat titles** — the pane header (main and side chat alike) and the sidebar show a short title generated from the chat's first message once its first answer lands. Hover a chat in the sidebar for a pencil (rename in place) or a refresh icon that regenerates the title. `Enter` saves, `Esc` cancels
 - **Custom frameless title bar** — drag it to move the window, double-click to maximize/restore. It draws its own minimize/maximize/close controls on Windows and Linux; on macOS it keeps the native traffic lights, so the OS also draws the window's rounded corners and shadow
 
 ### Side chat as first-class research branch

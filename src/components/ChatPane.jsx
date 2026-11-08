@@ -67,6 +67,19 @@ export default function ChatPane({
   const sessionRoots = useSessionStore(
     (s) => s.chatSessions.find((c) => c.id === sessionId)?.projectRoots,
   );
+  // The pane header names the conversation: its generated title once it has
+  // one, else the static label ("Main Chat" / "Side Chat"). A side chat's
+  // title lives on the side chat, not on the session — they are separate
+  // conversations, and a tab must not borrow the main chat's name.
+  const chatTitle = useSessionStore((s) => {
+    const sess = s.chatSessions.find((c) => c.id === sessionId);
+    if (!sess) return null;
+    return (
+      (isSideChat
+        ? sess.sideChats?.find((sc) => sc.id === sideChatId)?.title
+        : sess.title) || null
+    );
+  });
   const codebase = projectRoots.length > 0 || (sessionRoots?.length ?? 0) > 0;
   // The roots the `@`-mention index walks: the pane's own, else its session's
   // (a side chat has none of its own). Memoized so the composer's file index
@@ -367,8 +380,9 @@ export default function ChatPane({
         <div className={styles.headerTitle}>
           <span
             className={`${styles.headerLabel} ${compact ? styles.headerLabelCompact : ""}`}
+            title={chatTitle || undefined}
           >
-            {label}
+            {chatTitle || label}
           </span>
           {isSideChat && sideChatId && onBranch && (
             <button

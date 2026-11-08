@@ -415,6 +415,20 @@ export function useStreamingChat({
             // transient (not persisted on purpose, unlike thinking — the chips
             // are cheap to regenerate and go stale immediately).
             generateSubtopics(streamId);
+            // Name the chat from its opening message now that the first answer
+            // is in. A separate inference, so it never delays or fails the
+            // reply; later turns don't re-title (the sidebar's regenerate
+            // button is the deliberate way to redo it). A side chat owns its
+            // own title; the main chat's session row only exists once it has
+            // sent something.
+            if (isFirstMessage && !afterMessageId) {
+              useSessionStore.getState().titleFromFirstMessage({
+                sessionId: sideChatId ? sessionId : currentSessionId,
+                sideChatId: sideChatId ?? null,
+                model,
+                text,
+              });
+            }
           },
           signal: ctrl.signal,
         });

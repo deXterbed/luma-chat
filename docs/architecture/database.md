@@ -8,6 +8,8 @@ Migrations use SQLite's `PRAGMA user_version`: `MIGRATIONS` in `db.rs` is an ord
 
 `save_messages`/`save_side_chat_messages` delegate to `sync_messages()`: one transaction that upserts by id (`ON CONFLICT … WHERE <field differs>`, so unchanged rows aren't rewritten) and deletes ids no longer present (persists truncate-after-edit). Replaces an earlier non-atomic DELETE-all + reinsert. Frontend API unchanged — callers send the full desired message list.
 
+`side_chats.title` holds a side chat's generated title (`NULL` = not named yet, so the pane header falls back to "Side Chat"). It is written by its own `set_side_chat_title` command rather than by `upsert_side_chat`, which is called on creation and model changes and must not clobber it; `import_all` restores it separately for the same reason.
+
 **DB location.** `Database::new(dir)` opens `luma.db` in the given dir; the dir comes from Tauri's `app_data_dir()`, resolved in `.setup()` in `tauri/src/lib.rs` (needs the `AppHandle`, so can't run before `tauri::Builder`). `migrate_legacy_db()` copies over an old Electron-era `luma.db` when the new DB is absent/empty (never clobbers real data). Don't read `useSettingsStore` at module init — same reason: the store isn't available before the Tauri/app context is ready.
 
 **Inspecting the live DB.** To check what the app actually stored (a title against its transcript, say), open `<app data dir>/luma.db` read-only with Node's built-in `node:sqlite` (`C:\Users\<user>\AppData\Roaming\com.luma.chat\luma.db` on Windows) — nothing to install. A read-only connection still sees the WAL, so it is safe while Luma is running.
