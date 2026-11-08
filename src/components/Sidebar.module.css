@@ -251,7 +251,7 @@
   color: var(--text);
 }
 
-.trashBtn {
+.rowBtn {
   opacity: 0;
   pointer-events: none;
   background: transparent;
@@ -267,12 +267,44 @@
   flex-shrink: 0;
 }
 
-.trashBtnVisible {
+.rowBtnVisible {
   opacity: 1;
   pointer-events: auto;
 }
 
-.trashBtn:hover {
+.rowBtn:hover {
+  color: var(--text);
+  background: var(--surface-active);
+}
+
+.rowBtn:disabled {
+  cursor: default;
+}
+
+.rowBtnDanger:hover {
   color: var(--status-err);
   background: var(--surface-active);
+}
+
+.rowBtnSpinning {
+  animation: rowBtnSpin 0.9s linear infinite;
+}
+
+@keyframes rowBtnSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.titleInput {
+  flex: 1;
+  min-width: 0;
+  padding: 1px 4px;
+  background: var(--bg);
+  border: 1px solid var(--accent);
+  border-radius: 3px;
+  color: var(--text);
+  font-size: 11px;
+  font-family: "Geist", sans-serif;
+  outline: none;
 }

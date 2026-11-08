@@ -1,8 +1,10 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import {
   Check,
+  Pencil,
   Plus,
   MessageSquare,
+  RefreshCw,
   Search,
   Trash2,
   Wifi,
@@ -167,8 +169,17 @@ function SessionRow({ session, isActive, onLoad, onDelete }) {
   const [hovered, setHovered] = useState(false);
   const [titleHovered, setTitleHovered] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [regenerating, setRegenerating] = useState(false);
+  // State is async, so the Enter-then-blur handoff has to be guarded on a ref
+  // or the same rename commits twice.
+  const editingRef = useRef(false);
   const titleRef = useRef(null);
   const tooltipRef = useRef(null);
+
+  const updateChatSession = useSessionStore((s) => s.updateChatSession);
+  const regenerateTitle = useSessionStore((s) => s.regenerateTitle);
 
   useEffect(() => {
     if (!confirming) return;
@@ -184,6 +195,34 @@ function SessionRow({ session, isActive, onLoad, onDelete }) {
   const handleCancel = (e) => {
     e.stopPropagation();
     setConfirming(false);
+  };
+
+  const startEdit = (e) => {
+    e.stopPropagation();
+    editingRef.current = true;
+    setDraft(session.title ?? "");
+    setEditing(true);
+  };
+
+  const finishEdit = (save) => {
+    if (!editingRef.current) return;
+    editingRef.current = false;
+    const title = draft.trim();
+    if (save && title && title !== session.title) {
+      updateChatSession(session.id, { title });
+    }
+    setEditing(false);
+  };
+
+  const handleRegenerate = async (e) => {
+    e.stopPropagation();
+    if (regenerating) return;
+    setRegenerating(true);
+    try {
+      await regenerateTitle(session.id);
+    } finally {
+      setRegenerating(false);
+    }
   };
 
   const rowClass = [
@@ -240,33 +279,81 @@ function SessionRow({ session, isActive, onLoad, onDelete }) {
       ) : (
         <>
           <MessageSquare size={12} style={{ flexShrink: 0, opacity: 0.6 }} />
-          <span
-            className={styles.rowTitle}
-            ref={titleRef}
-            onMouseEnter={(e) => {
-              // Check if text is truncated
-              if (
-                titleRef.current &&
-                titleRef.current.scrollWidth > titleRef.current.clientWidth
-              ) {
-                setTitleHovered(true);
-              }
-            }}
-            onMouseLeave={() => setTitleHovered(false)}
-          >
-            {session.title}
-          </span>
-          <button
-            onClick={handleTrashClick}
-            aria-label={`Delete ${session.title}`}
-            title="Delete chat"
-            className={`${styles.trashBtn} ${hovered ? styles.trashBtnVisible : ""}`}
-          >
-            <Trash2 size={11} />
-          </button>
+          {editing ? (
+            <input
+              type="text"
+              value={draft}
+              autoFocus
+              maxLength={120}
+              aria-label="Chat title"
+              className={styles.titleInput}
+              onChange={(e) => setDraft(e.target.value)}
+              onClick={(e) => e.stopPropagation()}
+              onMouseDown={(e) => e.stopPropagation()}
+              onBlur={() => finishEdit(true)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  finishEdit(true);
+                } else if (e.key === "Escape") {
+                  e.preventDefault();
+                  finishEdit(false);
+                }
+              }}
+            />
+          ) : (
+            <span
+              className={styles.rowTitle}
+              ref={titleRef}
+              onMouseEnter={(e) => {
+                // Check if text is truncated
+                if (
+                  titleRef.current &&
+                  titleRef.current.scrollWidth > titleRef.current.clientWidth
+                ) {
+                  setTitleHovered(true);
+                }
+              }}
+              onMouseLeave={() => setTitleHovered(false)}
+            >
+              {session.title}
+            </span>
+          )}
+          {!editing && (
+            <>
+              <button
+                onClick={handleRegenerate}
+                disabled={regenerating}
+                aria-label="Regenerate title"
+                title="Regenerate title"
+                className={`${styles.rowBtn} ${hovered || regenerating ? styles.rowBtnVisible : ""}`}
+              >
+                <RefreshCw
+                  size={11}
+                  className={regenerating ? styles.rowBtnSpinning : ""}
+                />
+              </button>
+              <button
+                onClick={startEdit}
+                aria-label="Rename chat"
+                title="Rename chat"
+                className={`${styles.rowBtn} ${hovered ? styles.rowBtnVisible : ""}`}
+              >
+                <Pencil size={11} />
+              </button>
+              <button
+                onClick={handleTrashClick}
+                aria-label={`Delete ${session.title}`}
+                title="Delete chat"
+                className={`${styles.rowBtn} ${styles.rowBtnDanger} ${hovered ? styles.rowBtnVisible : ""}`}
+              >
+                <Trash2 size={11} />
+              </button>
+            </>
+          )}
         </>
       )}
-      {titleHovered && (
+      {titleHovered && !editing && (
         <div ref={tooltipRef} className={styles.rowTitleTooltip}>
           {session.title}
         </div>

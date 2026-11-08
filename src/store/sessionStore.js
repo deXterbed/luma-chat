@@ -1,6 +1,8 @@
 import { create } from "zustand";
 import { v4 as uuidv4 } from "uuid";
 import { db } from "../lib/db";
+import { streamChat } from "../lib/ollama";
+import { buildTitleMessages, parseTitle } from "../lib/chatTitle";
 import {
   getSideChatStore,
   deleteSideChatStore,
@@ -109,6 +111,57 @@ export const useSessionStore = create((set, get) => ({
       ),
     }));
     db.setProjectRoots(sessionId, roots);
+  },
+
+  // Regenerate a chat's title from its own conversation with a focused
+  // one-shot model call. Otherwise a title is only the first message
+  // truncated (see `useChatSession`). Rows loaded at startup are stubs, so a
+  // missing message list is fetched — read only, not `hydrateSession`, which
+  // would also push this background chat's side chats into their stores.
+  regenerateTitle: async (id) => {
+    const sess = get().chatSessions.find((c) => c.id === id);
+    if (!sess) return false;
+    let messages = sess.messages ?? [];
+    if (messages.length === 0) {
+      try {
+        messages = (await db.loadSessionMessages(id)).messages ?? [];
+      } catch {
+        return false;
+      }
+    }
+    const transcript = messages
+      .filter(
+        (m) =>
+          (m.role === "user" || m.role === "assistant") &&
+          typeof m.content === "string" &&
+          m.content.trim(),
+      )
+      // The first message names the topic; later turns can drift onto a
+      // tangent, which would then be the thing the title describes.
+      .slice(0, 1)
+      .map((m) => ({ role: m.role, content: m.content }));
+    if (transcript.length === 0) return false;
+    const model = sess.model || useSettingsStore.getState().defaultModel;
+    if (!model) return false;
+    try {
+      let raw = "";
+      await streamChat({
+        model,
+        messages: buildTitleMessages(transcript),
+        tools: [],
+        think: false,
+        onDone: (full) => {
+          raw = full;
+        },
+      });
+      const title = parseTitle(raw);
+      if (!title) return false;
+      get().updateChatSession(id, { title });
+      return true;
+    } catch {
+      // Renaming is a convenience; a failed call leaves the old title alone.
+      return false;
+    }
   },
 
   updateChatSession: (id, updates) => {

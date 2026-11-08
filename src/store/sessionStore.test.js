@@ -3,6 +3,9 @@ import { db } from "../lib/db";
 import { getSideChatStore, deleteSideChatStore, rememberWebSearch } from "./chatStore";
 import { useSettingsStore } from "./settingsStore";
 
+const { streamChatMock } = vi.hoisted(() => ({ streamChatMock: vi.fn() }));
+vi.mock("../lib/ollama", () => ({ streamChat: streamChatMock }));
+
 // Mock the db module
 vi.mock("../lib/db", () => ({
   db: {
@@ -180,6 +183,154 @@ describe("sessionStore", () => {
       store.getState().updateChatSession("1", { messages });
 
       expect(db.saveMessages).toHaveBeenCalledWith("1", messages);
+    });
+  });
+
+  describe("regenerateTitle", () => {
+    const userMsg = { id: "m1", role: "user", content: "what is rag" };
+    const assistantMsg = {
+      id: "m2",
+      role: "assistant",
+      content: "retrieval augmented generation",
+    };
+
+    beforeEach(() => {
+      streamChatMock.mockReset();
+      db.loadSessionMessages.mockResolvedValue({
+        messages: [],
+        sideChats: [],
+      });
+    });
+
+    it("names the chat from its own messages and persists the rename", async () => {
+      streamChatMock.mockImplementation(async ({ onDone }) =>
+        onDone("Retrieval Augmented Generation."),
+      );
+      store.setState({
+        chatSessions: [
+          {
+            id: "s1",
+            title: "what is rag",
+            model: "m1",
+            messages: [userMsg, assistantMsg],
+          },
+        ],
+      });
+
+      const ok = await store.getState().regenerateTitle("s1");
+
+      expect(ok).toBe(true);
+      expect(streamChatMock).toHaveBeenCalledWith(
+        expect.objectContaining({ model: "m1", tools: [], think: false }),
+      );
+      expect(store.getState().chatSessions[0].title).toBe(
+        "Retrieval Augmented Generation",
+      );
+      expect(db.saveSession).toHaveBeenCalledWith({
+        id: "s1",
+        title: "Retrieval Augmented Generation",
+        model: "m1",
+      });
+    });
+
+    it("sends only the first message, not the rest of the chat", async () => {
+      streamChatMock.mockImplementation(async ({ onDone }) =>
+        onDone("Opening Topic"),
+      );
+      // Six real messages: neither the first answer nor the later tangent
+      // should reach the title call.
+      const many = [
+        { id: "m1", role: "user", content: "first question about rag" },
+        { id: "m2", role: "assistant", content: "answer one" },
+        { id: "m3", role: "user", content: "a follow up" },
+        { id: "m4", role: "assistant", content: "answer two" },
+        { id: "m5", role: "user", content: "LATER TANGENT" },
+        { id: "m6", role: "assistant", content: "tangent answer" },
+      ];
+      store.setState({
+        chatSessions: [
+          { id: "s7", title: "old", model: "m1", messages: many },
+        ],
+      });
+
+      await store.getState().regenerateTitle("s7");
+
+      const sent = streamChatMock.mock.calls[0][0].messages[1].content;
+      expect(sent).toContain("first question about rag");
+      expect(sent).not.toContain("answer one");
+      expect(sent).not.toContain("LATER TANGENT");
+    });
+
+    it("fetches the messages of a row loaded as a stub", async () => {
+      streamChatMock.mockImplementation(async ({ onDone }) => onDone("Loaded Title"));
+      db.loadSessionMessages.mockResolvedValue({
+        messages: [userMsg],
+        sideChats: [],
+      });
+      store.setState({
+        chatSessions: [{ id: "s2", title: "stub", model: "m1", messages: [] }],
+      });
+
+      await store.getState().regenerateTitle("s2");
+
+      expect(db.loadSessionMessages).toHaveBeenCalledWith("s2");
+      expect(store.getState().chatSessions[0].title).toBe("Loaded Title");
+    });
+
+    it("falls back to the default model when the row has none", async () => {
+      streamChatMock.mockImplementation(async ({ onDone }) => onDone("Default Model Title"));
+      useSettingsStore.setState({ defaultModel: "fallback-model" });
+      store.setState({
+        chatSessions: [
+          { id: "s5", title: "old", model: "", messages: [userMsg] },
+        ],
+      });
+
+      await store.getState().regenerateTitle("s5");
+
+      expect(streamChatMock).toHaveBeenCalledWith(
+        expect.objectContaining({ model: "fallback-model" }),
+      );
+    });
+
+    it("does nothing without a conversation", async () => {
+      store.setState({
+        chatSessions: [{ id: "s3", title: "empty", model: "m1", messages: [] }],
+      });
+
+      const ok = await store.getState().regenerateTitle("s3");
+
+      expect(ok).toBe(false);
+      expect(streamChatMock).not.toHaveBeenCalled();
+      expect(store.getState().chatSessions[0].title).toBe("empty");
+    });
+
+    it("keeps the old title when the call fails", async () => {
+      streamChatMock.mockRejectedValue(new Error("offline"));
+      store.setState({
+        chatSessions: [
+          { id: "s4", title: "keep me", model: "m1", messages: [userMsg] },
+        ],
+      });
+
+      const ok = await store.getState().regenerateTitle("s4");
+
+      expect(ok).toBe(false);
+      expect(store.getState().chatSessions[0].title).toBe("keep me");
+    });
+
+    it("keeps the old title when the reply has no usable title", async () => {
+      streamChatMock.mockImplementation(async ({ onDone }) => onDone("..."));
+      store.setState({
+        chatSessions: [
+          { id: "s6", title: "keep me", model: "m1", messages: [userMsg] },
+        ],
+      });
+
+      const ok = await store.getState().regenerateTitle("s6");
+
+      expect(ok).toBe(false);
+      expect(store.getState().chatSessions[0].title).toBe("keep me");
     });
   });
 
