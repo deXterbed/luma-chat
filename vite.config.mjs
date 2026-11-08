@@ -12,6 +12,12 @@ export default defineConfig({
   server: {
     port: 5173,
     strictPort: true,
+    // Tauri's build output is large and, on Windows, its DLLs are locked by
+    // the running dev binary — watching it kills Vite with EBUSY. Rust changes
+    // are watched by the Tauri CLI, not by Vite, so there is nothing to lose.
+    watch: {
+      ignored: ["**/tauri/target/**"],
+    },
   },
   // Prevent vite from obscuring Rust errors
   clearScreen: false,
