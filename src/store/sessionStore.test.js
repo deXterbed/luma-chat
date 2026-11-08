@@ -184,6 +184,22 @@ describe("sessionStore", () => {
 
       expect(db.saveMessages).toHaveBeenCalledWith("1", messages);
     });
+
+    // A rename is metadata, not activity: the sidebar is ordered by
+    // `updated_at`, so touching it would jump the chat to the top just because
+    // its title changed. The DB write follows the same rule (see db.rs).
+    it("leaves updated_at alone when only the title changes", () => {
+      store.setState({
+        chatSessions: [
+          { id: "1", title: "Old", model: "model", updated_at: 1000 },
+        ],
+      });
+
+      store.getState().updateChatSession("1", { title: "New" });
+
+      expect(store.getState().chatSessions[0].updated_at).toBe(1000);
+      expect(db.updateSessionActivity).not.toHaveBeenCalled();
+    });
   });
 
   describe("regenerateTitle", () => {

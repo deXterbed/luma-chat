@@ -489,7 +489,8 @@ impl Database {
     /// sessions/messages/side chats with matching ids are overwritten to
     /// match the backup exactly, via the same upsert primitives used for
     /// normal saves) and preserves the original `created_at`/`updated_at`
-    /// timestamps instead of stamping "now" like `save_session` does.
+    /// timestamps instead of stamping "now" on insert like `save_session`
+    /// does.
     /// Returns the number of sessions imported.
     pub fn import_all(&self, sessions: &[Session]) -> usize {
         for s in sessions {
@@ -532,11 +533,16 @@ impl Database {
         sessions.len()
     }
 
+    /// Upserts a session's metadata. Deliberately leaves `updated_at` alone on
+    /// an existing row: `load_sessions` orders by it, so bumping it here would
+    /// move a chat to the top of the recent list just because its title was
+    /// edited or regenerated. Activity is bumped only by
+    /// `update_session_activity` (from `bumpSessionActivity`).
     pub fn save_session(&self, id: &str, title: &str, model: &str, web_search: Option<bool>) {
         let conn = self.conn.lock().unwrap();
         let now = chrono_now();
         conn.execute(
-            "INSERT INTO sessions (id, title, model, web_search, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT(id) DO UPDATE SET title = excluded.title, model = excluded.model, web_search = COALESCE(excluded.web_search, sessions.web_search), updated_at = excluded.updated_at",
+            "INSERT INTO sessions (id, title, model, web_search, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT(id) DO UPDATE SET title = excluded.title, model = excluded.model, web_search = COALESCE(excluded.web_search, sessions.web_search)",
             params![id, title, model, web_search.map(|v| v as i64), now, now],
         )
         .ok();
@@ -1205,5 +1211,29 @@ mod tests {
 
         std::fs::remove_dir_all(&dir1).ok();
         std::fs::remove_dir_all(&dir2).ok();
+    }
+
+    // A rename is metadata, not activity. `load_sessions` orders by
+    // `updated_at`, so bumping it here would move the chat to the top of the
+    // sidebar just because its title was edited or regenerated — a change that
+    // would only show up after a restart, since the in-memory list isn't
+    // re-sorted. Only `update_session_activity` may bump it.
+    #[test]
+    fn save_session_keeps_updated_at_on_rename() {
+        let dir = std::env::temp_dir().join(format!("luma_rename_test_{}", std::process::id()));
+        let db = Database::new(dir.clone());
+
+        db.save_session("s1", "First title", "llama3", None);
+        let before = db.load_sessions()[0].updated_at;
+        // Widen the window so an accidental `updated_at = now` is visible.
+        std::thread::sleep(std::time::Duration::from_millis(5));
+
+        db.save_session("s1", "Second title", "llama3", None);
+        let after = db.load_sessions()[0].clone();
+
+        assert_eq!(after.title, "Second title");
+        assert_eq!(after.updated_at, before);
+
+        std::fs::remove_dir_all(&dir).ok();
     }
 }
