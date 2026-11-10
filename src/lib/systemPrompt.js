@@ -164,3 +164,40 @@ export function buildSideChatSystemPrompt({
     buildSideChatTemplate({ webSearchEnabled, codebase, roots })
   );
 }
+
+// The system messages a run opens with: the app prompt, then — for a side chat —
+// the conversation it was branched from. `contextMessages` is the parent pane's
+// `getApiMessages()` output, already reduced to the turns the caller wants.
+// Returns `appSystemPrompt` too, because the agent log records the exact prompt.
+export function buildSystemMessages({
+  compact,
+  webSearchEnabled,
+  codebase,
+  roots,
+  contextMessages,
+  now,
+}) {
+  const appSystemPrompt = compact
+    ? buildSideChatSystemPrompt({ webSearchEnabled, codebase, roots, now })
+    : buildMainChatSystemPrompt({ webSearchEnabled, codebase, roots, now });
+
+  const messages = [{ role: "system", content: appSystemPrompt }];
+
+  if (contextMessages && contextMessages.length > 0) {
+    // Only the most recent ten: this rides on top of the side chat's own turns,
+    // and small local models have to fit both in their context window.
+    const recent = contextMessages.slice(-10);
+    let transcript = recent
+      .map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${m.content}`)
+      .join("\n\n");
+    if (transcript.length > 4000) {
+      transcript = "…" + transcript.slice(-4000);
+    }
+    messages.push({
+      role: "system",
+      content: `The following is the recent conversation from the main chat. Use it as context when answering the user's questions.\n\n${transcript}`,
+    });
+  }
+
+  return { messages, appSystemPrompt };
+}

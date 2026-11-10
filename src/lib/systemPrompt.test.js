@@ -1,4 +1,8 @@
-import { buildMainChatSystemPrompt, buildSideChatSystemPrompt } from "./systemPrompt";
+import {
+  buildMainChatSystemPrompt,
+  buildSideChatSystemPrompt,
+  buildSystemMessages,
+} from "./systemPrompt";
 
 const FIXED_DATE = new Date("2026-06-12T10:00:00Z");
 
@@ -183,5 +187,92 @@ describe("multiple attached folders", () => {
       now: FIXED_DATE,
     });
     expect(prompt).toContain("folders are attached: api, web");
+  });
+});
+
+describe("buildSystemMessages", () => {
+  const BASE = {
+    webSearchEnabled: false,
+    codebase: false,
+    roots: [],
+    now: FIXED_DATE,
+  };
+
+  it("opens with the main chat prompt", () => {
+    const { messages, appSystemPrompt } = buildSystemMessages(BASE);
+
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toEqual({
+      role: "system",
+      content: buildMainChatSystemPrompt(BASE),
+    });
+    expect(appSystemPrompt).toBe(messages[0].content);
+  });
+
+  it("uses the side chat prompt when compact", () => {
+    const { messages } = buildSystemMessages({ ...BASE, compact: true });
+
+    expect(messages[0].content).toBe(buildSideChatSystemPrompt(BASE));
+  });
+
+  it("appends the parent conversation as its own system message", () => {
+    const { messages } = buildSystemMessages({
+      ...BASE,
+      compact: true,
+      contextMessages: [
+        { role: "user", content: "what is rag" },
+        { role: "assistant", content: "retrieval augmented generation" },
+      ],
+    });
+
+    expect(messages).toHaveLength(2);
+    expect(messages[1].role).toBe("system");
+    expect(messages[1].content).toContain("recent conversation from the main chat");
+    expect(messages[1].content).toContain("User: what is rag");
+    expect(messages[1].content).toContain(
+      "Assistant: retrieval augmented generation",
+    );
+  });
+
+  it("adds no context message when the parent conversation is empty", () => {
+    expect(
+      buildSystemMessages({ ...BASE, compact: true, contextMessages: [] })
+        .messages,
+    ).toHaveLength(1);
+    expect(
+      buildSystemMessages({ ...BASE, compact: true, contextMessages: null })
+        .messages,
+    ).toHaveLength(1);
+  });
+
+  it("keeps only the ten most recent parent messages", () => {
+    const contextMessages = Array.from({ length: 12 }, (_, i) => ({
+      role: "user",
+      content: `m${i}`,
+    }));
+
+    const [, ctx] = buildSystemMessages({
+      ...BASE,
+      compact: true,
+      contextMessages,
+    }).messages;
+
+    expect(ctx.content.match(/User: /g)).toHaveLength(10);
+    expect(ctx.content).not.toContain("User: m0\n");
+    expect(ctx.content).not.toContain("User: m1\n");
+    expect(ctx.content).toContain("User: m11");
+  });
+
+  it("truncates an over-long transcript from the front", () => {
+    const [, ctx] = buildSystemMessages({
+      ...BASE,
+      compact: true,
+      contextMessages: [{ role: "user", content: "x".repeat(5000) }],
+    }).messages;
+
+    const transcript = ctx.content.split("\n\n")[1];
+
+    expect(transcript.startsWith("…")).toBe(true);
+    expect(transcript).toHaveLength(4001);
   });
 });

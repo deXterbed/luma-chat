@@ -1,10 +1,8 @@
 import { useCallback, useRef } from "react";
 import { streamChat } from "../lib/ollama";
 import { TOOLS, FILE_TOOL_NAMES, WEB_TOOL_NAMES, executeTool } from "../lib/tools";
-import {
-  buildMainChatSystemPrompt,
-  buildSideChatSystemPrompt,
-} from "../lib/systemPrompt";
+import { buildSystemMessages } from "../lib/systemPrompt";
+import { createRafThrottle } from "../lib/rafThrottle";
 import { buildFollowUpMessages, parseSubtopics } from "../lib/followups";
 import { expandCommands } from "../lib/commands";
 import { buildMentionContext } from "../lib/fileMentions";
@@ -122,50 +120,22 @@ export function useStreamingChat({
       // Throttle token updates to rAF cadence (~60fps). Without this, fast
       // models trigger Zustand set() hundreds of times per second, causing
       // every MessageBubble to re-render on every token.
-      const pendingContent = { current: null, rafId: null };
-      const flushToken = () => {
-        pendingContent.rafId = null;
-        if (ctrl.signal.aborted) return;
-        if (pendingContent.current !== null) {
-          store.getState().updateStreamingMessage(streamId, pendingContent.current);
-          pendingContent.current = null;
-        }
-      };
+      const contentThrottle = createRafThrottle({
+        signal: ctrl.signal,
+        apply: (full) => store.getState().updateStreamingMessage(streamId, full),
+      });
+      const thinkingThrottle = createRafThrottle({
+        signal: ctrl.signal,
+        apply: (full) => store.getState().updateThinking(streamId, full),
+      });
 
-      const pendingThinking = { current: null, rafId: null };
-      const flushThinking = () => {
-        pendingThinking.rafId = null;
-        if (ctrl.signal.aborted) return;
-        if (pendingThinking.current !== null) {
-          store.getState().updateThinking(streamId, pendingThinking.current);
-          pendingThinking.current = null;
-        }
-      };
-
-      // Apply whatever the rAF throttle is still holding, then cancel the frame.
-      // `content` survives without this — the final callback carries it in full —
-      // but reasoning has no such backstop, and cancelling the pending frame
-      // would drop its last chunk. That used to be a display blip; now that
-      // thinking is persisted, it would be a permanent hole in the record.
-      // Called on every way the stream can end, including abort, where the
-      // partial reasoning is part of what `saveNow` writes.
+      // Called on every way the stream can end, abort included. `content`
+      // survives without this — the final callback carries it in full — but
+      // reasoning has no such backstop, and a cancelled frame would leave a
+      // permanent hole in what `saveNow` writes.
       const flushPending = () => {
-        if (pendingContent.rafId !== null) {
-          cancelAnimationFrame(pendingContent.rafId);
-          pendingContent.rafId = null;
-        }
-        if (pendingThinking.rafId !== null) {
-          cancelAnimationFrame(pendingThinking.rafId);
-          pendingThinking.rafId = null;
-        }
-        if (pendingThinking.current !== null) {
-          store.getState().updateThinking(streamId, pendingThinking.current);
-          pendingThinking.current = null;
-        }
-        if (pendingContent.current !== null) {
-          store.getState().updateStreamingMessage(streamId, pendingContent.current);
-          pendingContent.current = null;
-        }
+        thinkingThrottle.flush();
+        contentThrottle.flush();
       };
 
       try {
@@ -180,36 +150,19 @@ export function useStreamingChat({
             .filter((m) => m.content !== "" || (m.images && m.images.length > 0)),
         );
 
-        const appSystemPrompt = compact
-          ? buildSideChatSystemPrompt({ webSearchEnabled, codebase, roots })
-          : buildMainChatSystemPrompt({ webSearchEnabled, codebase, roots });
-
-        const systemMessages = [{ role: "system", content: appSystemPrompt }];
-
-        if (contextStore) {
-          // No attachments: a stored file would swamp the 4000-char transcript
-          // the side chat actually gets as context.
-          const ctxMessages = contextStore.getState().getApiMessages({ files: false });
-          if (ctxMessages.length > 0) {
-            // Limit to the most recent 10 messages to avoid overflowing small
-            // local model context windows on long sessions.
-            const recent = ctxMessages.slice(-10);
-            let transcript = recent
-              .map(
-                (m) =>
-                  `${m.role === "user" ? "User" : "Assistant"}: ${m.content}`,
-              )
-              .join("\n\n");
-            if (transcript.length > 4000) {
-              transcript = "…" + transcript.slice(-4000);
-            }
-            const ctxSystem = {
-              role: "system",
-              content: `The following is the recent conversation from the main chat. Use it as context when answering the user's questions.\n\n${transcript}`,
-            };
-            systemMessages.push(ctxSystem);
-          }
-        }
+        // A side chat opens with the parent conversation it was branched from.
+        // No attachments there: a stored file would swamp the 4000-char
+        // transcript the side chat actually gets as context.
+        const contextMessages = contextStore
+          ? contextStore.getState().getApiMessages({ files: false })
+          : null;
+        const { messages: systemMessages, appSystemPrompt } = buildSystemMessages({
+          compact,
+          webSearchEnabled,
+          codebase,
+          roots,
+          contextMessages,
+        });
 
         // Withhold tools the mode can't use: web tools unless the user turned
         // them on, file tools unless a project folder is attached.
@@ -364,18 +317,8 @@ export function useStreamingChat({
           initialFileCalls: mentionCalls,
           initialFileBytes: mentionBytes,
           ...loopPolicy,
-          onToken: (_, full) => {
-            pendingContent.current = full;
-            if (pendingContent.rafId === null) {
-              pendingContent.rafId = requestAnimationFrame(flushToken);
-            }
-          },
-          onThinking: (_, full) => {
-            pendingThinking.current = full;
-            if (pendingThinking.rafId === null) {
-              pendingThinking.rafId = requestAnimationFrame(flushThinking);
-            }
-          },
+          onToken: (_, full) => contentThrottle.push(full),
+          onThinking: (_, full) => thinkingThrottle.push(full),
           onToolCall: (name, args, index) => {
             pendingCallIds.set(
               index,
