@@ -1,4 +1,8 @@
-import { useSettingsStore, SETTING_KEYS } from "./settingsStore";
+import {
+  useSettingsStore,
+  SETTING_KEYS,
+  SETTINGS_DEFAULTS,
+} from "./settingsStore";
 import { db } from "../lib/db";
 import { applyTheme } from "../theme";
 
@@ -49,12 +53,10 @@ describe("settingsStore", () => {
     db.loadSettings.mockReset().mockResolvedValue({});
     db.saveSetting.mockReset().mockResolvedValue(undefined);
     applyTheme.mockClear();
-    store.setState({
-      hydrated: false,
-      theme: "dark",
-      defaultModel: "minimax-m3:cloud",
-      webSearchDefault: false,
-    });
+    // Reset every persisted key, not just the few a given test happens to
+    // touch — a setter test that leaves `numCtx` raised would otherwise leak
+    // into the next one.
+    store.setState({ ...SETTINGS_DEFAULTS, hydrated: false });
     // Clear the legacy localStorage hint so migration tests are isolated.
     if (window.localStorage) window.localStorage.removeItem("luma:theme");
   });
@@ -76,6 +78,16 @@ describe("settingsStore", () => {
 
     it("has web search default off", () => {
       expect(store.getState().webSearchDefault).toBe(false);
+    });
+
+    // `resetToDefaults` iterates `SETTINGS_DEFAULTS` and writes each key, so
+    // the two tables have to describe the same set of settings. They are
+    // hand-maintained, so pin the invariant: a key added to one without the
+    // other fails here instead of silently escaping the reset.
+    it("has a default for every persisted key, and no extras", () => {
+      expect(Object.keys(SETTINGS_DEFAULTS).sort()).toEqual(
+        Object.values(SETTING_KEYS).sort(),
+      );
     });
   });
 
@@ -173,29 +185,213 @@ describe("settingsStore", () => {
   });
 
   describe("resetToDefaults", () => {
-    it("restores every key and persists each one", () => {
-      // Mess up every setting first.
-      store.setState({
-        theme: "light",
-        defaultModel: "weird-model",
-        webSearchDefault: true,
-      });
+    // Every persisted key at a value that differs from its default, so a key
+    // the reset forgets can't pass by already holding the right value.
+    const nonDefaultState = () => ({
+      theme: SETTINGS_DEFAULTS.theme === "dark" ? "light" : "dark",
+      defaultModel: "some-other-model",
+      webSearchDefault: !SETTINGS_DEFAULTS.webSearchDefault,
+      toolCallLimit: SETTINGS_DEFAULTS.toolCallLimit + 5,
+      searchProvider:
+        SETTINGS_DEFAULTS.searchProvider === "ollama" ? "duckduckgo" : "ollama",
+      ollamaApiKey: "sk-test-key",
+      ollamaUrl: "http://gpu-box:11434",
+      numCtx: SETTINGS_DEFAULTS.numCtx + 1024,
+      temperature: 1.9,
+      projectRemoteNoticeAck: !SETTINGS_DEFAULTS.projectRemoteNoticeAck,
+      agentLogEnabled: !SETTINGS_DEFAULTS.agentLogEnabled,
+    });
+
+    const stateOfSettings = () =>
+      Object.fromEntries(
+        Object.keys(SETTINGS_DEFAULTS).map((k) => [k, store.getState()[k]]),
+      );
+
+    const expectedPersisted = () =>
+      Object.fromEntries(
+        Object.entries(SETTINGS_DEFAULTS).map(([k, v]) => [k, String(v)]),
+      );
+
+    it("restores every persisted setting in state and in SQLite", () => {
+      store.setState(nonDefaultState());
       applyTheme.mockClear();
       db.saveSetting.mockClear();
 
       store.getState().resetToDefaults();
 
-      expect(store.getState().theme).toBe("dark");
-      expect(store.getState().defaultModel).toBe("minimax-m3:cloud");
-      expect(store.getState().webSearchDefault).toBe(false);
-      expect(applyTheme).toHaveBeenCalledWith("dark");
-      expect(db.saveSetting).toHaveBeenCalledWith(SETTING_KEYS.theme, "dark");
-      expect(db.saveSetting).toHaveBeenCalledWith(
-        SETTING_KEYS.defaultModel,
-        "minimax-m3:cloud",
+      // One assertion per table, so a missed key is named in the diff.
+      expect(stateOfSettings()).toEqual(SETTINGS_DEFAULTS);
+      expect(Object.fromEntries(db.saveSetting.mock.calls)).toEqual(
+        expectedPersisted(),
       );
+      expect(applyTheme).toHaveBeenCalledWith(SETTINGS_DEFAULTS.theme);
+    });
+
+    // The symptom the old hand-written reset produced: the settings page
+    // showed defaults, then the next launch read the un-reset values back
+    // out of SQLite. So SQLite has to be modelled as it really behaves —
+    // the reset overwrites keys, it doesn't clear the table.
+    it("stays reset across a relaunch", async () => {
+      const storedBeforeReset = Object.fromEntries(
+        Object.entries(nonDefaultState()).map(([k, v]) => [k, String(v)]),
+      );
+
+      // Launch one: the app boots with the user's values (nothing is default).
+      db.loadSettings.mockResolvedValue(storedBeforeReset);
+      store.setState({ hydrated: false });
+      await store.getState().hydrate();
+      expect(stateOfSettings()).not.toEqual(SETTINGS_DEFAULTS);
+
+      // The user clicks "Reset to defaults". Whatever the reset writes lands
+      // on top of what was already stored; anything it skips stays as it was.
+      db.saveSetting.mockClear();
+      store.getState().resetToDefaults();
+      const storedAfterReset = {
+        ...storedBeforeReset,
+        ...Object.fromEntries(db.saveSetting.mock.calls),
+      };
+
+      // Launch two: a fresh process reads whatever SQLite ended up holding.
+      db.loadSettings.mockResolvedValue(storedAfterReset);
+      store.setState({ hydrated: false });
+      await store.getState().hydrate();
+
+      expect(stateOfSettings()).toEqual(SETTINGS_DEFAULTS);
+    });
+  });
+
+  describe("setToolCallLimit", () => {
+    it("persists a round count", () => {
+      store.getState().setToolCallLimit(5);
+      expect(store.getState().toolCallLimit).toBe(5);
       expect(db.saveSetting).toHaveBeenCalledWith(
-        SETTING_KEYS.webSearchDefault,
+        SETTING_KEYS.toolCallLimit,
+        "5",
+      );
+    });
+
+    it("falls back to 0 (unlimited) for negatives and garbage", () => {
+      store.getState().setToolCallLimit(-3);
+      expect(store.getState().toolCallLimit).toBe(0);
+      store.getState().setToolCallLimit("lots");
+      expect(store.getState().toolCallLimit).toBe(0);
+    });
+  });
+
+  describe("setSearchProvider", () => {
+    it("accepts a known provider and persists it", () => {
+      store.getState().setSearchProvider("ollama");
+      expect(store.getState().searchProvider).toBe("ollama");
+      expect(db.saveSetting).toHaveBeenCalledWith(
+        SETTING_KEYS.searchProvider,
+        "ollama",
+      );
+    });
+
+    it("falls back to the default for an unknown provider", () => {
+      store.getState().setSearchProvider("bing");
+      expect(store.getState().searchProvider).toBe(
+        SETTINGS_DEFAULTS.searchProvider,
+      );
+    });
+  });
+
+  describe("setOllamaApiKey", () => {
+    it("trims and persists the key", () => {
+      store.getState().setOllamaApiKey("  sk-abc  ");
+      expect(store.getState().ollamaApiKey).toBe("sk-abc");
+      expect(db.saveSetting).toHaveBeenCalledWith(
+        SETTING_KEYS.ollamaApiKey,
+        "sk-abc",
+      );
+    });
+
+    it("clears with empty input", () => {
+      store.setState({ ollamaApiKey: "sk-abc" });
+      store.getState().setOllamaApiKey(null);
+      expect(store.getState().ollamaApiKey).toBe("");
+      expect(db.saveSetting).toHaveBeenCalledWith(SETTING_KEYS.ollamaApiKey, "");
+    });
+  });
+
+  describe("setOllamaUrl", () => {
+    it("trims and persists the server URL", () => {
+      store.getState().setOllamaUrl("  http://gpu-box:11434  ");
+      expect(store.getState().ollamaUrl).toBe("http://gpu-box:11434");
+      expect(db.saveSetting).toHaveBeenCalledWith(
+        SETTING_KEYS.ollamaUrl,
+        "http://gpu-box:11434",
+      );
+    });
+  });
+
+  describe("setNumCtx", () => {
+    it("persists a value inside the supported range", () => {
+      store.getState().setNumCtx(32768);
+      expect(store.getState().numCtx).toBe(32768);
+      expect(db.saveSetting).toHaveBeenCalledWith(SETTING_KEYS.numCtx, "32768");
+    });
+
+    it("clamps below 2048 and above 131072", () => {
+      store.getState().setNumCtx(512);
+      expect(store.getState().numCtx).toBe(2048);
+      store.getState().setNumCtx(1_000_000);
+      expect(store.getState().numCtx).toBe(131072);
+    });
+
+    it("falls back to the default for garbage", () => {
+      store.getState().setNumCtx("wide");
+      expect(store.getState().numCtx).toBe(SETTINGS_DEFAULTS.numCtx);
+    });
+  });
+
+  describe("setTemperature", () => {
+    it("parses a string and persists it", () => {
+      store.getState().setTemperature("1.25");
+      expect(store.getState().temperature).toBe(1.25);
+      expect(db.saveSetting).toHaveBeenCalledWith(
+        SETTING_KEYS.temperature,
+        "1.25",
+      );
+    });
+
+    it("clamps to 0..2", () => {
+      store.getState().setTemperature(-1);
+      expect(store.getState().temperature).toBe(0);
+      store.getState().setTemperature(9);
+      expect(store.getState().temperature).toBe(2);
+    });
+
+    it("falls back to the default for garbage", () => {
+      store.getState().setTemperature("warm");
+      expect(store.getState().temperature).toBe(SETTINGS_DEFAULTS.temperature);
+    });
+  });
+
+  describe("ackProjectRemoteNotice", () => {
+    it("records the acknowledgement", () => {
+      store.getState().ackProjectRemoteNotice();
+      expect(store.getState().projectRemoteNoticeAck).toBe(true);
+      expect(db.saveSetting).toHaveBeenCalledWith(
+        SETTING_KEYS.projectRemoteNoticeAck,
+        "true",
+      );
+    });
+  });
+
+  describe("setAgentLogEnabled", () => {
+    it("persists on and off", () => {
+      store.getState().setAgentLogEnabled(true);
+      expect(store.getState().agentLogEnabled).toBe(true);
+      expect(db.saveSetting).toHaveBeenCalledWith(
+        SETTING_KEYS.agentLogEnabled,
+        "true",
+      );
+
+      store.getState().setAgentLogEnabled(0);
+      expect(store.getState().agentLogEnabled).toBe(false);
+      expect(db.saveSetting).toHaveBeenCalledWith(
+        SETTING_KEYS.agentLogEnabled,
         "false",
       );
     });
@@ -300,6 +496,80 @@ describe("settingsStore", () => {
 
       expect(store.getState().theme).toBe("dark");
       expect(db.saveSetting).not.toHaveBeenCalled();
+    });
+
+    it("parses and clamps the numeric settings", async () => {
+      db.loadSettings.mockResolvedValue({
+        [SETTING_KEYS.numCtx]: "999999",
+        [SETTING_KEYS.temperature]: "1.25",
+        [SETTING_KEYS.toolCallLimit]: "6",
+      });
+
+      await store.getState().hydrate();
+
+      expect(store.getState().numCtx).toBe(131072);
+      expect(store.getState().temperature).toBe(1.25);
+      expect(store.getState().toolCallLimit).toBe(6);
+    });
+
+    it("keeps the defaults when the stored numbers are garbage", async () => {
+      db.loadSettings.mockResolvedValue({
+        [SETTING_KEYS.numCtx]: "lots",
+        [SETTING_KEYS.temperature]: "hot",
+        [SETTING_KEYS.toolCallLimit]: "many",
+      });
+
+      await store.getState().hydrate();
+
+      expect(store.getState().numCtx).toBe(SETTINGS_DEFAULTS.numCtx);
+      expect(store.getState().temperature).toBe(SETTINGS_DEFAULTS.temperature);
+      expect(store.getState().toolCallLimit).toBe(
+        SETTINGS_DEFAULTS.toolCallLimit,
+      );
+    });
+
+    it("validates the stored search provider", async () => {
+      db.loadSettings.mockResolvedValue({
+        [SETTING_KEYS.searchProvider]: "ollama",
+      });
+      await store.getState().hydrate();
+      expect(store.getState().searchProvider).toBe("ollama");
+
+      db.loadSettings.mockResolvedValue({
+        [SETTING_KEYS.searchProvider]: "ask-jeeves",
+      });
+      await store.getState().hydrate();
+      expect(store.getState().searchProvider).toBe(
+        SETTINGS_DEFAULTS.searchProvider,
+      );
+    });
+
+    it("keeps the defaults when the stored strings aren't strings", async () => {
+      // Rust only ever writes strings, but a hand-edited row is possible and
+      // must not put a number into `ollamaUrl`.
+      db.loadSettings.mockResolvedValue({
+        [SETTING_KEYS.ollamaApiKey]: 42,
+        [SETTING_KEYS.ollamaUrl]: null,
+      });
+
+      await store.getState().hydrate();
+
+      expect(store.getState().ollamaApiKey).toBe(
+        SETTINGS_DEFAULTS.ollamaApiKey,
+      );
+      expect(store.getState().ollamaUrl).toBe(SETTINGS_DEFAULTS.ollamaUrl);
+    });
+
+    it("treats the boolean flags as off unless literally 'true'", async () => {
+      db.loadSettings.mockResolvedValue({
+        [SETTING_KEYS.agentLogEnabled]: "1",
+        [SETTING_KEYS.projectRemoteNoticeAck]: "true",
+      });
+
+      await store.getState().hydrate();
+
+      expect(store.getState().agentLogEnabled).toBe(false);
+      expect(store.getState().projectRemoteNoticeAck).toBe(true);
     });
 
     it("propagates db.loadSettings errors (caller catches)", async () => {

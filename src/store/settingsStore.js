@@ -205,29 +205,22 @@ export const useSettingsStore = create((set, get) => ({
 
   // Reset every well-known key back to its hardcoded default and persist.
   // Used by the settings page's "Reset to defaults" link.
+  //
+  // Driven off `DEFAULTS` instead of a hand-copied list of `set`/`saveSetting`
+  // calls: the in-memory reset and the SQLite writes have to cover the same
+  // keys, and writing them out twice is how `numCtx`/`temperature` came to
+  // reset on screen but not on disk (the next `hydrate` read the old values
+  // back), and how `agentLogEnabled`/`projectRemoteNoticeAck` were skipped
+  // entirely. `DEFAULTS` holds exactly the `SETTING_KEYS` values, which
+  // `settingsStore.test.js` pins.
   resetToDefaults: () => {
     applyTheme(DEFAULTS.theme);
-    set({
-      theme: DEFAULTS.theme,
-      defaultModel: DEFAULTS.defaultModel,
-      webSearchDefault: DEFAULTS.webSearchDefault,
-      toolCallLimit: DEFAULTS.toolCallLimit,
-      searchProvider: DEFAULTS.searchProvider,
-      ollamaApiKey: DEFAULTS.ollamaApiKey,
-      ollamaUrl: DEFAULTS.ollamaUrl,
-      numCtx: DEFAULTS.numCtx,
-      temperature: DEFAULTS.temperature,
-    });
-    db.saveSetting(SETTING_KEYS.theme, DEFAULTS.theme);
-    db.saveSetting(SETTING_KEYS.defaultModel, DEFAULTS.defaultModel);
-    db.saveSetting(
-      SETTING_KEYS.webSearchDefault,
-      DEFAULTS.webSearchDefault ? "true" : "false",
-    );
-    db.saveSetting(SETTING_KEYS.toolCallLimit, String(DEFAULTS.toolCallLimit));
-    db.saveSetting(SETTING_KEYS.searchProvider, DEFAULTS.searchProvider);
-    db.saveSetting(SETTING_KEYS.ollamaApiKey, DEFAULTS.ollamaApiKey);
-    db.saveSetting(SETTING_KEYS.ollamaUrl, DEFAULTS.ollamaUrl);
+    set({ ...DEFAULTS });
+    // `String()` is the stored encoding every setter uses: numbers as their
+    // decimal form, booleans as "true"/"false".
+    for (const [key, value] of Object.entries(DEFAULTS)) {
+      db.saveSetting(key, String(value));
+    }
   },
 }));
 

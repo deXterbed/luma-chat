@@ -96,6 +96,7 @@ strips it and re-signs the last build's installers in place.
 - **An expected tool failure is an observation, never an `Error`-prefixed string.** `runToolCalls` classifies a result as failed on the bare word `Error`, so a normal observation that starts with it sends the session straight to its wrap-up round. `Error: QUOTA:` is the one deliberate exception and ends the stream.
 - **`MIGRATIONS` in `db.rs` is append-only.** A step's position in the array is its `user_version`; never edit or reorder existing steps.
 - **Don't read `useSettingsStore` at module init.** It returns in-memory defaults before SQLite hydration completes. Subscribe to `hydrated`, or read `useSettingsStore.getState()` inside an action.
+- **A persisted setting is a pair: `SETTING_KEYS` *and* `SETTINGS_DEFAULTS`.** `hydrate` and `resetToDefaults` iterate `DEFAULTS`, so a key in only one table resets on screen but not on disk — `settingsStore.test.js` pins the two lists equal.
 - **Store actions, not components, write to SQLite.**
 - **Tab switching in the side panel never calls `loadMessages`.** Each tab owns its store permanently via `_sideChatStores`; switching is pure UI state (`activeSideChatId`).
 - **`activeChatId` is for navigation, not activity.** Bump `updated_at` only via `bumpSessionActivity(id)` on real user actions.
