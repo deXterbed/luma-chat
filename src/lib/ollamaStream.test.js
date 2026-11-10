@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   applyStreamLine,
+  createToolBudget,
   normalizeToolCalls,
   systemMessagesForRound,
   buildRequestBody,
@@ -560,5 +561,93 @@ describe("runToolCalls", () => {
       {},
     );
     expect(allFailed).toBe(true);
+  });
+});
+
+describe("createToolBudget", () => {
+  const call = (name) => ({ function: { name, arguments: {} } });
+
+  it("counts web calls across rounds and stops when the limit is reached", () => {
+    const budget = createToolBudget({ maxSearches: 3 });
+
+    budget.charge([call("web_search"), call("read_file")], ["a", "b"]);
+    expect(budget.webCalls).toBe(1);
+    expect(budget.exhausted).toBe(false);
+
+    budget.charge([call("web_fetch")], ["c"]);
+    expect(budget.webCalls).toBe(2);
+    expect(budget.exhausted).toBe(false);
+
+    budget.charge([call("web_search")], ["d"]);
+    expect(budget.exhausted).toBe(true);
+  });
+
+  it("counts a failed call like any other, since it still cost a round", () => {
+    const budget = createToolBudget({ maxSearches: 1 });
+
+    budget.charge([call("web_search")], ["Error: QUOTA: limit reached"]);
+
+    expect(budget.exhausted).toBe(true);
+  });
+
+  it("never exhausts a limit that is off", () => {
+    const budget = createToolBudget({ maxSearches: 0, maxFileCalls: 0, maxFileBytes: 0 });
+
+    budget.charge([call("web_search"), call("read_file")], ["a", "b"]);
+
+    expect(budget.exhausted).toBe(false);
+  });
+
+  it("counts file calls and bytes, and stops on the call limit", () => {
+    const budget = createToolBudget({ maxFileCalls: 2 });
+
+    budget.charge([call("read_file")], ["12345"]);
+    expect(budget.fileCalls).toBe(1);
+    expect(budget.fileBytes).toBe(5);
+    expect(budget.exhausted).toBe(false);
+
+    budget.charge([call("search_code")], ["678"]);
+    expect(budget.exhausted).toBe(true);
+  });
+
+  it("stops on the byte limit even when the call limit is far off", () => {
+    const budget = createToolBudget({ maxFileCalls: 100, maxFileBytes: 10 });
+
+    budget.charge([call("read_file")], ["1234567890"]);
+
+    expect(budget.fileCalls).toBe(1);
+    expect(budget.exhausted).toBe(true);
+  });
+
+  it("ignores non-string results when counting bytes", () => {
+    const budget = createToolBudget({ maxFileBytes: 1 });
+
+    budget.charge([call("read_file")], [{ content: "lots of bytes" }]);
+
+    expect(budget.fileBytes).toBe(0);
+    expect(budget.exhausted).toBe(false);
+  });
+
+  it("seeds the file spend with reads that happened before the loop", () => {
+    // The `@`-mention reads are charged here or they would be an unlimited-read
+    // bypass of the file budget.
+    const budget = createToolBudget({ maxFileCalls: 2, initialFileCalls: 2 });
+
+    budget.charge([call("read_file")], ["x"]);
+
+    expect(budget.fileCalls).toBe(3);
+    expect(budget.exhausted).toBe(true);
+  });
+
+  it("reports what the agent log needs in one shape", () => {
+    const budget = createToolBudget({ maxSearches: 5, maxFileCalls: 5 });
+    budget.charge([call("web_search"), call("list_dir")], ["a", "bcd"]);
+
+    expect(budget.snapshot()).toEqual({
+      webCalls: 1,
+      fileCalls: 1,
+      fileBytes: 3,
+      budgetExhausted: false,
+    });
   });
 });

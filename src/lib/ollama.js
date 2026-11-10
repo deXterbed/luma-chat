@@ -8,7 +8,6 @@
 
 import { listen } from "@tauri-apps/api/event";
 import { useSettingsStore } from "../store/settingsStore";
-import { FILE_TOOL_NAMES as FILE_TOOL_LIST, WEB_TOOL_NAMES as WEB_TOOL_LIST } from "./tools";
 import {
   classifyToolResult,
   messageKind,
@@ -26,6 +25,7 @@ async function getInvoke() {
 import {
   applyStreamLine,
   buildRequestBody,
+  createToolBudget,
   runToolCalls,
   stripLeakedToolCallXml,
   systemMessagesForRound,
@@ -111,8 +111,6 @@ const WEB_SEARCH_NUDGE_AT = 15;
 // again"; 0 = unlimited. Overshoots by at most one round's batch (≤3 calls)
 // since it's checked after each round, not per call. Surface as a setting later.
 const DEFAULT_MAX_SEARCHES = 15;
-const WEB_TOOL_NAMES = new Set(WEB_TOOL_LIST);
-const FILE_TOOL_NAMES = new Set(FILE_TOOL_LIST);
 
 const ALL_FAILED_MSG =
   "All tool calls in the last round failed. Write your final answer now based on everything gathered so far.";
@@ -177,19 +175,16 @@ export async function streamChat({
     maxToolRounds,
     // null (Codebase mode) never equals a round number, so the nudge is off.
     webSearchNudgeAt,
-    // Set to true once `searchCount` reaches `maxSearches`; the next round
-    // becomes a tools-disabled force-final (same path as the hardCap limit).
-    budgetExhausted: false,
   };
-  // Counts web_search + web_fetch calls across all rounds (success or fail —
-  // a failed call still cost a network request and a round).
-  let searchCount = 0;
-  // Same idea for the file tools, which the web budget deliberately doesn't
-  // cover: reading a repo makes far more calls, and each one re-sends the whole
-  // transcript, so the bytes matter as much as the count. Seeded with the
-  // renderer's `@`-mention reads, which have already happened by this point.
-  let fileCallCount = initialFileCalls;
-  let fileBytes = initialFileBytes;
+  // Web and file spend, and the seeded `@`-mention reads that have already
+  // happened by this point. See `createToolBudget`.
+  const budget = createToolBudget({
+    maxSearches,
+    maxFileCalls,
+    maxFileBytes,
+    initialFileCalls,
+    initialFileBytes,
+  });
 
   // The effective policy for this run, recorded once — a log of failures can't
   // tell you whether the harness or the model was at fault without it. Values
@@ -256,42 +251,44 @@ export async function streamChat({
     signal.addEventListener("abort", onAbort);
   }
 
-  unlisteners.push(
-    await listen("ollama://chunk", (event) => {
-      const { request_id, line } = event.payload || {};
-      if (request_id !== state.requestId) return;
-      if (!line) return;
-      applyStreamLine(line, state, { onToken, onThinking, signal });
-    }),
-  );
+  // Every event for this stream belongs to one round's request id, and two
+  // panes can stream at once: without the id guard one run's chunks would land
+  // in another's. Registering through one place keeps that rule (and the
+  // teardown) in one place.
+  const onEvent = async (name, handler) => {
+    unlisteners.push(
+      await listen(name, (event) => {
+        const payload = event.payload || {};
+        if (payload.request_id !== state.requestId) return;
+        handler(payload);
+      }),
+    );
+  };
 
-  unlisteners.push(
-    await listen("ollama://done", (event) => {
-      const { request_id, content } = event.payload || {};
-      if (request_id !== state.requestId) return;
-      // Use the accumulated state.content if the done payload is empty or missing.
-      // Some models emit an empty content string in the final done event when the
-      // response ends with a tool call, which would otherwise wipe the accumulated answer.
-      state.finalContent = (content && content.length > 0) ? content : state.content;
-      state.resolve?.({ ok: true });
-      // Null the id so a Stop that lands right as the round completes
-      // (Rust emitted done, CancelGuard removed the slot, but abort fires
-      // before the loop clears state.requestId) doesn't insert a tombstone
-      // for a dead id in ollama_cancel — those never get removed.
-      state.requestId = null;
-    }),
-  );
+  await onEvent("ollama://chunk", ({ line }) => {
+    if (!line) return;
+    applyStreamLine(line, state, { onToken, onThinking, signal });
+  });
 
-  unlisteners.push(
-    await listen("ollama://error", (event) => {
-      const { request_id, error } = event.payload || {};
-      if (request_id !== state.requestId) return;
-      state.error = error || "Ollama stream error";
-      state.resolve?.({ ok: false, error: state.error });
-      // Null the id: same tombstone-leak mitigation as the done listener.
-      state.requestId = null;
-    }),
-  );
+  await onEvent("ollama://done", ({ content }) => {
+    // Use the accumulated state.content if the done payload is empty or missing.
+    // Some models emit an empty content string in the final done event when the
+    // response ends with a tool call, which would otherwise wipe the accumulated answer.
+    state.finalContent = content && content.length > 0 ? content : state.content;
+    state.resolve?.({ ok: true });
+    // Null the id so a Stop that lands right as the round completes
+    // (Rust emitted done, CancelGuard removed the slot, but abort fires
+    // before the loop clears state.requestId) doesn't insert a tombstone
+    // for a dead id in ollama_cancel — those never get removed.
+    state.requestId = null;
+  });
+
+  await onEvent("ollama://error", ({ error }) => {
+    state.error = error || "Ollama stream error";
+    state.resolve?.({ ok: false, error: state.error });
+    // Null the id: same tombstone-leak mitigation as the done listener.
+    state.requestId = null;
+  });
 
   try {
     while (true) {
@@ -300,8 +297,13 @@ export async function streamChat({
       // Budget / wrap-up / rate-limit policy. The force-final round also
       // strips tools (see includeTools below) and ignores any tool calls the
       // model still emits, finalizing with whatever text it produced.
-      const forceFinal = (hardCap !== null && round >= hardCap) || limits.budgetExhausted;
-      const injected = systemMessagesForRound(round, limits);
+      const forceFinal = (hardCap !== null && round >= hardCap) || budget.exhausted;
+      // A spent budget takes the same tools-disabled force-final path as the
+      // hardCap limit, so the policy messages have to see it too.
+      const injected = systemMessagesForRound(round, {
+        ...limits,
+        budgetExhausted: budget.exhausted,
+      });
       for (const msg of injected) {
         workingMessages.push(msg);
       }
@@ -416,33 +418,8 @@ export async function streamChat({
         });
       }
 
-      // Count this round's web calls against the search budget. Failed calls
-      // count too — they still cost a network request. Once the budget is hit,
-      // the next round becomes a tools-disabled force-final (limits.budgetExhausted
-      // is read by both the forceFinal check above and systemMessagesForRound).
-      if (maxSearches > 0) {
-        searchCount += toolCalls.filter(
-          (tc) => WEB_TOOL_NAMES.has(tc.function.name),
-        ).length;
-        if (searchCount >= maxSearches) limits.budgetExhausted = true;
-      }
-
-      // Same accounting for the file tools, on count *and* bytes. Counted after
-      // the round, like the web budget, so either can overshoot by one batch.
-      if (maxFileCalls > 0 || maxFileBytes > 0) {
-        for (let i = 0; i < toolCalls.length; i++) {
-          if (!FILE_TOOL_NAMES.has(toolCalls[i].function.name)) continue;
-          fileCallCount += 1;
-          const result = results[i];
-          if (typeof result === "string") fileBytes += result.length;
-        }
-        if (
-          (maxFileCalls > 0 && fileCallCount >= maxFileCalls) ||
-          (maxFileBytes > 0 && fileBytes >= maxFileBytes)
-        ) {
-          limits.budgetExhausted = true;
-        }
-      }
+      // Charge this round's calls against the web and file budgets.
+      budget.charge(toolCalls, results);
 
       // A QUOTA/auth failure (bad or exhausted Ollama key) won't recover on
       // retry — every further web call fails too. Stop the whole stream
@@ -457,10 +434,7 @@ export async function streamChat({
         round,
         ms: Date.now() - roundBeganAt,
         allFailed,
-        webCalls: searchCount,
-        fileCalls: fileCallCount,
-        fileBytes,
-        budgetExhausted: limits.budgetExhausted,
+        ...budget.snapshot(),
       });
 
       if (allFailed && round < maxToolRounds) {
@@ -487,10 +461,7 @@ export async function streamChat({
       reason: endReason,
       rounds: round + 1,
       ms: Date.now() - startedAt,
-      webCalls: searchCount,
-      fileCalls: fileCallCount,
-      fileBytes,
-      budgetExhausted: limits.budgetExhausted,
+      ...budget.snapshot(),
     });
     await log?.flush();
     for (const un of unlisteners) {

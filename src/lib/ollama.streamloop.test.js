@@ -837,3 +837,73 @@ describe("streamChat abort -> ollama_cancel contract", () => {
     expect(cancelCalls).toHaveLength(0);
   });
 });
+
+// Two panes can stream at once, so every event carries the request id of the
+// round it belongs to. A listener that forgets the guard would let one run's
+// chunks land in another's; these pin the guard and the teardown.
+describe("streamChat event listeners", () => {
+  let handlers;
+  let unlisten;
+
+  beforeEach(() => {
+    invoke.mockReset();
+    listen.mockReset();
+    handlers = {};
+    unlisten = vi.fn();
+    listen.mockImplementation((name, cb) => {
+      handlers[name] = cb;
+      return Promise.resolve(unlisten);
+    });
+  });
+
+  // One round, driven by hand: `invoke` records the request id but emits
+  // nothing, so the run stays in flight until the test decides what arrives.
+  const startRun = async () => {
+    let requestId = null;
+    invoke.mockImplementation(async (cmd, args) => {
+      if (cmd === "ollama_chat_stream") requestId = args.requestId;
+      return undefined;
+    });
+    const tokens = [];
+    const run = streamChat({
+      model: "m",
+      messages: [{ role: "user", content: "q" }],
+      onToken: (chunk) => tokens.push(chunk),
+    });
+    await vi.waitFor(() => expect(requestId).not.toBeNull());
+    return { requestId, tokens, run };
+  };
+
+  it("ignores an event addressed to another run", async () => {
+    const { requestId, tokens, run } = await startRun();
+
+    handlers["ollama://chunk"]({
+      payload: {
+        request_id: "another-run",
+        line: { message: { content: "leak" } },
+      },
+    });
+    expect(tokens).toEqual([]);
+
+    handlers["ollama://chunk"]({
+      payload: { request_id: requestId, line: { message: { content: "mine" } } },
+    });
+    expect(tokens).toEqual(["mine"]);
+
+    handlers["ollama://done"]({
+      payload: { request_id: requestId, content: "mine" },
+    });
+    await run;
+  });
+
+  it("removes every listener when the run ends", async () => {
+    const { requestId, run } = await startRun();
+
+    handlers["ollama://done"]({
+      payload: { request_id: requestId, content: "done" },
+    });
+    await run;
+
+    expect(unlisten).toHaveBeenCalledTimes(3);
+  });
+});

@@ -5,6 +5,11 @@
 // coordinator (Controller stereotype) that wires these together with the
 // Tauri event listeners and the round loop.
 
+import { FILE_TOOL_NAMES, WEB_TOOL_NAMES } from "./tools";
+
+const WEB_TOOLS = new Set(WEB_TOOL_NAMES);
+const FILE_TOOLS = new Set(FILE_TOOL_NAMES);
+
 // -----------------------------------------------------------------------------
 // Tool-call normalization
 // -----------------------------------------------------------------------------
@@ -272,4 +277,71 @@ export async function runToolCalls(toolCalls, executeTool, workingMessages, { on
   }
 
   return { allFailed, quotaError, results, timings };
+}
+
+// -----------------------------------------------------------------------------
+// Tool budget
+// -----------------------------------------------------------------------------
+
+// What one stream may spend on tools. Web and file spend are separate: a search
+// is a single network call, while a repo sweep is dozens of reads and every
+// round re-sends the whole transcript, so bytes bound the file tools as much as
+// the call count. Charging happens once per round, after the tools ran, so
+// either budget can overshoot by one round's batch. Failed calls count too —
+// they still cost a round, and for web tools a request.
+export function createToolBudget({
+  maxSearches = 0,
+  maxFileCalls = 0,
+  maxFileBytes = 0,
+  initialFileCalls = 0,
+  initialFileBytes = 0,
+} = {}) {
+  let webCalls = 0;
+  let fileCalls = initialFileCalls;
+  let fileBytes = initialFileBytes;
+  let exhausted = false;
+
+  return {
+    get webCalls() {
+      return webCalls;
+    },
+    get fileCalls() {
+      return fileCalls;
+    },
+    get fileBytes() {
+      return fileBytes;
+    },
+    get exhausted() {
+      return exhausted;
+    },
+
+    charge(toolCalls, results) {
+      if (maxSearches > 0) {
+        webCalls += toolCalls.filter((tc) =>
+          WEB_TOOLS.has(tc.function.name),
+        ).length;
+        if (webCalls >= maxSearches) exhausted = true;
+      }
+
+      if (maxFileCalls > 0 || maxFileBytes > 0) {
+        for (let i = 0; i < toolCalls.length; i++) {
+          if (!FILE_TOOLS.has(toolCalls[i].function.name)) continue;
+          fileCalls += 1;
+          const result = results[i];
+          if (typeof result === "string") fileBytes += result.length;
+        }
+        if (
+          (maxFileCalls > 0 && fileCalls >= maxFileCalls) ||
+          (maxFileBytes > 0 && fileBytes >= maxFileBytes)
+        ) {
+          exhausted = true;
+        }
+      }
+    },
+
+    // The shape the agent log records at the end of a round and of the stream.
+    snapshot() {
+      return { webCalls, fileCalls, fileBytes, budgetExhausted: exhausted };
+    },
+  };
 }
