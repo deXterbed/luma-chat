@@ -244,25 +244,36 @@ export const useSessionStore = create((set, get) => ({
     tabStore.getState().setModel(finalModel);
     // Bump focusNonce on the new tab so its input box auto-focuses.
     tabStore.getState().bumpFocus();
+    // Persist before `set`: a state updater must stay pure, and these are two
+    // row writes (the tab, then the session's active tab).
+    const session = get().chatSessions.find((s) => s.id === sessionId);
+    if (session) {
+      db.upsertSideChat(
+        sessionId,
+        { id, model: finalModel, parentSideChatId },
+        (session.sideChats || []).length,
+      );
+      db.setActiveSideChat(sessionId, id);
+    }
     set((s) => ({
-      chatSessions: s.chatSessions.map((sess) => {
-        if (sess.id !== sessionId) return sess;
-        const position = (sess.sideChats || []).length;
-        db.upsertSideChat(
-          sessionId,
-          { id, model: finalModel, parentSideChatId },
-          position,
-        );
-        db.setActiveSideChat(sessionId, id);
-        return {
-          ...sess,
-          sideChats: [
-            ...(sess.sideChats || []),
-            { id, model: finalModel, messages: [], title: null, parentSideChatId },
-          ],
-          activeSideChatId: id,
-        };
-      }),
+      chatSessions: s.chatSessions.map((sess) =>
+        sess.id === sessionId
+          ? {
+              ...sess,
+              sideChats: [
+                ...(sess.sideChats || []),
+                {
+                  id,
+                  model: finalModel,
+                  messages: [],
+                  title: null,
+                  parentSideChatId,
+                },
+              ],
+              activeSideChatId: id,
+            }
+          : sess,
+      ),
     }));
     get().bumpSessionActivity(sessionId);
   },

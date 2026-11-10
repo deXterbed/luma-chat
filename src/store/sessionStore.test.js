@@ -552,6 +552,47 @@ describe("sessionStore", () => {
 
       expect(mockSetModel).toHaveBeenCalledWith("default-model");
     });
+
+    it("persists the new tab after the ones already in the session", () => {
+      store.setState({
+        chatSessions: [
+          {
+            id: "sess-1",
+            title: "Test",
+            model: "m",
+            sideChats: [
+              { id: "sc1", model: "m", messages: [] },
+              { id: "sc2", model: "m", messages: [] },
+            ],
+            updated_at: 1000,
+          },
+        ],
+      });
+
+      store.getState().addSideChat("sess-1", "side-model");
+
+      const [sessionId, row, position] = db.upsertSideChat.mock.calls[0];
+      expect(sessionId).toBe("sess-1");
+      expect(row).toEqual({
+        id: store.getState().chatSessions[0].activeSideChatId,
+        model: "side-model",
+        parentSideChatId: null,
+      });
+      expect(position).toBe(2);
+      expect(db.setActiveSideChat).toHaveBeenCalledWith(
+        "sess-1",
+        row.id,
+      );
+    });
+
+    it("writes nothing when the session no longer exists", () => {
+      store.setState({ chatSessions: [], activeChatId: null });
+
+      store.getState().addSideChat("gone", "side-model");
+
+      expect(db.upsertSideChat).not.toHaveBeenCalled();
+      expect(db.setActiveSideChat).not.toHaveBeenCalled();
+    });
   });
 
   describe("updateSideChat", () => {
