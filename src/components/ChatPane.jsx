@@ -9,12 +9,9 @@ import { useSessionStore } from "../store/sessionStore";
 import { getRememberedWebSearch, rememberWebSearch } from "../store/chatStore";
 import { db } from "../lib/db";
 import { isCloudModel, isModelUnavailable, loadModelWindow } from "../lib/modelContext";
+import { basename } from "../lib/paths";
 import { Trash2, Check, X, GitBranch, FolderOpen, FolderPlus, FolderMinus } from "lucide-react";
 import styles from "./ChatPane.module.css";
-
-// The folder's basename, for display. Never the absolute path — that leaks the
-// username into screenshots, and this app ships screenshots in its README.
-const folderName = (path) => (path || "").split(/[\\/]/).filter(Boolean).pop() || path;
 
 // An empty value or a loopback host means the model runs on this machine, so
 // nothing read from the project leaves it.
@@ -248,7 +245,7 @@ export default function ChatPane({
         try {
           const canonical = await db.validateProjectRoot(path);
           if (!canonical) {
-            failed.push(`${folderName(path)} (attaching a folder needs the desktop app)`);
+            failed.push(`${basename(path)} (attaching a folder needs the desktop app)`);
           } else if (
             !projectRoots.includes(canonical) &&
             !added.includes(canonical)
@@ -256,7 +253,7 @@ export default function ChatPane({
             added.push(canonical);
           }
         } catch (err) {
-          failed.push(`${folderName(path)} — ${err?.message || err}`);
+          failed.push(`${basename(path)} — ${err?.message || err}`);
         }
       }
       if (failed.length > 0) {
@@ -443,13 +440,13 @@ export default function ChatPane({
                   >
                     <FolderOpen size={11} />
                     <span className={styles.projectName}>
-                      {folderName(root)}
+                      {basename(root)}
                       {missing ? " (missing)" : ""}
                     </span>
                     <button
                       onClick={() => handleDetachProject(root)}
-                      aria-label={`Detach ${folderName(root)}`}
-                      title={`Detach ${folderName(root)}`}
+                      aria-label={`Detach ${basename(root)}`}
+                      title={`Detach ${basename(root)}`}
                       className={styles.projectDetach}
                     >
                       <FolderMinus size={11} />

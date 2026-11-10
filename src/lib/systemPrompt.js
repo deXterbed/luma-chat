@@ -44,6 +44,7 @@
 // unscoped `search_code` calls averaged 2.3s against 0.15s for scoped ones.
 
 import { FILE_TOOL_NAMES } from "./tools";
+import { rootAliases } from "./paths";
 
 /**
  * @param {object} options
@@ -69,21 +70,6 @@ function fileToolLine(roots = []) {
   const base = `- You have read-only access to the project ${plural ? "folders" : "folder"} attached to this chat: ${FILE_TOOL_NAMES.join(", ")}. Paths are relative to ${plural ? "a project root" : "the project root"} — never absolute, never containing '..'. Search to find where something lives, then read it before saying what it does; once you know roughly where, scope the search with path or glob rather than sweeping the whole project, which takes seconds on a large repo. Nothing outside the attached ${plural ? "folders" : "folder"} is readable.`;
   if (!plural) return base;
   return `${base} ${names.length} folders are attached: ${names.join(", ")}. search_code covers all of them at once, and read_file and list_dir use the first; pass root to act on one alone — e.g. root: "${names[1]}". A hit from another folder is labelled folder:path, like "${names[1]}:src/app.ts", so pass the part before the colon as root rather than stripping it yourself.`;
-}
-
-// Mirrors `RootSet::alias` in `tauri/src/tools/fs.rs`: the folder's basename,
-// qualified by its parent only when two attached folders share one
-// (`work/api` vs `personal/api`). `root` is matched against these server-side,
-// and the tool schemas are static, so this line is where the model learns them.
-function rootAliases(roots) {
-  const segments = (path) => (path || "").split(/[\\/]/).filter(Boolean);
-  const basename = (path) => segments(path).pop() || path;
-  return roots.map((path) => {
-    const base = basename(path);
-    if (roots.filter((other) => basename(other) === base).length === 1) return base;
-    const parent = segments(path).slice(-2, -1)[0];
-    return parent ? `${parent}/${base}` : base;
-  });
 }
 
 // Chat mode hides tool failures (they're noise for a research answer); codebase

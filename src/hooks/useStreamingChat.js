@@ -8,6 +8,7 @@ import {
 import { buildFollowUpMessages, parseSubtopics } from "../lib/followups";
 import { expandCommands } from "../lib/commands";
 import { buildMentionContext } from "../lib/fileMentions";
+import { basename } from "../lib/paths";
 import { useChatSession } from "./useChatSession";
 import { useSettingsStore } from "../store/settingsStore";
 import { useSessionStore } from "../store/sessionStore";
@@ -41,12 +42,6 @@ const CODEBASE_MAX_FILE_BYTES = 150_000;
 // one measured mention took 94 KB of a run's 150 KB and the run was cut off by
 // the budget it left behind. The rest is headroom for the model's own reads.
 const CODEBASE_MAX_MENTION_BYTES = 50_000;
-
-// Project folders are logged by basename, never by absolute path: the log is a
-// file the user might share when reporting a problem, and a path carries their
-// username. The sessions table already holds the real paths.
-const folderLabel = (path) =>
-  (path || "").split(/[\\/]/).filter(Boolean).pop() || path;
 
 export function useStreamingChat({
   store,
@@ -335,7 +330,8 @@ export function useStreamingChat({
           compact,
           model,
           codebase,
-          roots: roots.map(folderLabel),
+          // Basenames, not paths: this log is shareable (see lib/paths.js).
+          roots: roots.map((root) => basename(root)),
           tools: activeTools.map((t) => t.function.name),
           webSearchEnabled,
           thinking: thinkingEnabled,
