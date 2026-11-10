@@ -11,6 +11,7 @@ vi.mock("../lib/ollama", () => ({ streamChat: streamChatMock }));
 
 import Sidebar from "./Sidebar";
 import { useSessionStore } from "../store/sessionStore";
+import { useUiStore } from "../store/uiStore";
 
 const sessions = [
   { id: "s1", title: "Alpha project", model: "m", messages: [] },
@@ -71,6 +72,35 @@ describe("Sidebar search", () => {
 
     expect(screen.getByText("Recent")).toBeInTheDocument();
     expect(screen.getByText("Older")).toBeInTheDocument();
+  });
+});
+
+// The status bar's colour comes from the theme tokens in index.css, which
+// differ between light and dark. So the row has to follow `ollamaConnected`
+// through a class rather than a hardcoded hex — the colours themselves are
+// CSS, but the wiring is what a regression would break.
+describe("Sidebar Ollama status", () => {
+  beforeEach(() => {
+    useSessionStore.setState({ chatSessions: sessions, activeChatId: null });
+  });
+
+  const statusRow = () =>
+    screen.getByText(/Ollama (connected|offline)/).parentElement;
+
+  it("shows the online state when Ollama is reachable", () => {
+    useUiStore.setState({ ollamaConnected: true });
+    render(<Sidebar />);
+
+    expect(screen.getByText("Ollama connected")).toBeInTheDocument();
+    expect(statusRow().className).toMatch(/statusBarOnline/);
+  });
+
+  it("shows the offline state when it isn't", () => {
+    useUiStore.setState({ ollamaConnected: false });
+    render(<Sidebar />);
+
+    expect(screen.getByText("Ollama offline")).toBeInTheDocument();
+    expect(statusRow().className).toMatch(/statusBarOffline/);
   });
 });
 

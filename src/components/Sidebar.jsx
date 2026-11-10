@@ -146,16 +146,13 @@ export default function Sidebar() {
         ))}
       </div>
 
-      <div className={styles.statusBar}>
-        {ollamaConnected ? (
-          <Wifi size={11} color={ollamaConnected ? "#4ade80" : "#f87171"} />
-        ) : (
-          <WifiOff size={11} color={ollamaConnected ? "#4ade80" : "#f87171"} />
-        )}
-        <span
-          className={styles.statusText}
-          style={{ color: ollamaConnected ? "#4ade80" : "#f87171" }}
-        >
+      <div
+        className={`${styles.statusBar} ${ollamaConnected ? styles.statusBarOnline : styles.statusBarOffline}`}
+      >
+        {/* Both the icon and the label take their colour from the row's
+            `color`, which the status classes set from the theme tokens. */}
+        {ollamaConnected ? <Wifi size={11} /> : <WifiOff size={11} />}
+        <span className={styles.statusText}>
           {ollamaConnected ? "Ollama connected" : "Ollama offline"}
         </span>
       </div>

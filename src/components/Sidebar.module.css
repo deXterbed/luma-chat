@@ -121,6 +121,17 @@
   gap: 6px;
 }
 
+/* Status colour comes from the theme tokens in index.css, so light mode gets
+   its own green/red instead of the dark palette's. The icon (lucide defaults
+   to `stroke="currentColor"`) and the label both inherit it. */
+.statusBarOnline {
+  color: var(--status-ok);
+}
+
+.statusBarOffline {
+  color: var(--status-err);
+}
+
 .statusText {
   font-size: 10px;
   font-family: "JetBrains Mono", monospace;
