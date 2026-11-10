@@ -1,11 +1,19 @@
 import { useState } from "react";
 import styles from "./ToolActivity.module.css";
 
+// Icon/label/argument shown for each tool in the transcript. `ToolActivity.test.jsx`
+// fails when a tool in `TOOLS` has no entry here, so a new tool can't quietly
+// fall back to showing its raw JSON args.
 const TOOL_META = {
   web_search: { icon: "🔍", label: "Searched", argKey: "query" },
   web_fetch: { icon: "📄", label: "Read", argKey: "url" },
   get_current_time: { icon: "🕐", label: "Got time", argKey: "timezone" },
+  read_file: { icon: "📖", label: "Read file", argKey: "path" },
+  search_code: { icon: "🔎", label: "Searched code", argKey: "query" },
+  list_dir: { icon: "📁", label: "Listed", argKey: "path" },
 };
+
+const metaFor = (name) => TOOL_META[name] ?? { icon: "🔧", label: name };
 
 function summarizeArgs(name, args) {
   const meta = TOOL_META[name];
@@ -45,6 +53,34 @@ function extractHttpStatus(tc) {
   return null;
 }
 
+function statusGlyph(tc) {
+  if (tc.status === "pending") return "⏳";
+  return tc.status === "error" ? "❌" : "✓";
+}
+
+// One row per call, shared by the collapsed history and the live list. They
+// used to be near-identical copies of this markup, which is how the codebase
+// tools ended up labelled only in one of them.
+function ToolRow({ tc }) {
+  const meta = metaFor(tc.name);
+  const httpStatus = extractHttpStatus(tc);
+  return (
+    <div
+      className={`${styles.toolRow} ${tc.status === "pending" ? styles.toolRowPending : ""}`}
+    >
+      <span className={styles.statusIcon}>{statusGlyph(tc)}</span>
+      <span className={styles.toolLabel}>
+        {meta.icon} {meta.label}:
+      </span>
+      <ToolArg name={tc.name} args={tc.args} />
+      {httpStatus && <span className={styles.httpStatus}>[{httpStatus}]</span>}
+      {tc.status === "pending" && (
+        <span className={styles.runningLabel}>running…</span>
+      )}
+    </div>
+  );
+}
+
 export default function ToolActivity({ toolCalls, isStreaming }) {
   const [expanded, setExpanded] = useState(false);
   if (!toolCalls || toolCalls.length === 0) return null;
@@ -67,25 +103,9 @@ export default function ToolActivity({ toolCalls, isStreaming }) {
         </button>
         {expanded && (
           <div className={styles.expandedList}>
-            {toolCalls.map((tc) => {
-              const meta = TOOL_META[tc.name] || { icon: "🔧", label: tc.name };
-              return (
-                <div key={tc.id} className={styles.toolRow}>
-                  <span className={styles.statusIcon}>
-                    {tc.status === "error" ? "❌" : "✓"}
-                  </span>
-                  <span className={styles.toolLabel}>
-                    {meta.icon} {meta.label}:
-                  </span>
-                  <ToolArg name={tc.name} args={tc.args} />
-                  {extractHttpStatus(tc) && (
-                    <span className={styles.httpStatus}>
-                      [{extractHttpStatus(tc)}]
-                    </span>
-                  )}
-                </div>
-              );
-            })}
+            {toolCalls.map((tc) => (
+              <ToolRow key={tc.id} tc={tc} />
+            ))}
           </div>
         )}
       </div>
@@ -94,31 +114,9 @@ export default function ToolActivity({ toolCalls, isStreaming }) {
 
   return (
     <div className={styles.section}>
-      {toolCalls.map((tc) => {
-        const meta = TOOL_META[tc.name] || { icon: "🔧", label: tc.name };
-        const statusIcon =
-          tc.status === "pending" ? "⏳" : tc.status === "error" ? "❌" : "✓";
-        return (
-          <div
-            key={tc.id}
-            className={`${styles.toolRow} ${tc.status === "pending" ? styles.toolRowPending : ""}`}
-          >
-            <span className={styles.statusIcon}>{statusIcon}</span>
-            <span>
-              {meta.icon} {meta.label}:
-            </span>
-            <ToolArg name={tc.name} args={tc.args} />
-            {extractHttpStatus(tc) && (
-              <span className={styles.httpStatus}>
-                [{extractHttpStatus(tc)}]
-              </span>
-            )}
-            {tc.status === "pending" && (
-              <span className={styles.runningLabel}>running…</span>
-            )}
-          </div>
-        );
-      })}
+      {toolCalls.map((tc) => (
+        <ToolRow key={tc.id} tc={tc} />
+      ))}
     </div>
   );
 }
