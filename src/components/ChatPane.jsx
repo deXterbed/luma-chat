@@ -3,6 +3,7 @@ import MessageBubble from "./MessageBubble";
 import ModelPicker from "./ModelPicker";
 import InputArea from "./InputArea";
 import { useStreamingChat } from "../hooks/useStreamingChat";
+import { useTransientFlag } from "../hooks/useTransientFlag";
 import { useUiStore } from "../store/uiStore";
 import { useSettingsStore } from "../store/settingsStore";
 import { useSessionStore } from "../store/sessionStore";
@@ -296,12 +297,8 @@ export default function ChatPane({
   }, [projectRoots, model]);
 
   // Two-step delete confirm for side chats (mirrors the Sidebar row pattern).
-  const [deleteConfirming, setDeleteConfirming] = useState(false);
-  useEffect(() => {
-    if (!deleteConfirming) return;
-    const id = setTimeout(() => setDeleteConfirming(false), 3000);
-    return () => clearTimeout(id);
-  }, [deleteConfirming]);
+  const [deleteConfirming, showDeleteConfirming, hideDeleteConfirming] =
+    useTransientFlag(3000);
 
   const [autoScrollEnabled, setAutoScrollEnabled] = useState(false);
   const scrollContainerRef = useRef(null);
@@ -404,7 +401,7 @@ export default function ChatPane({
                   <Check size={13} />
                 </button>
                 <button
-                  onClick={() => setDeleteConfirming(false)}
+                  onClick={() => hideDeleteConfirming()}
                   aria-label="Cancel delete"
                   title="Cancel"
                   className={styles.deleteBtn}
@@ -414,7 +411,7 @@ export default function ChatPane({
               </>
             ) : (
               <button
-                onClick={() => setDeleteConfirming(true)}
+                onClick={() => showDeleteConfirming()}
                 aria-label="Delete side chat"
                 title="Delete side chat"
                 className={styles.deleteBtn}

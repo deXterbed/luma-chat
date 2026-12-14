@@ -16,6 +16,7 @@ import { db } from "../lib/db";
 import { useUiStore } from "../store/uiStore";
 import { useSessionStore } from "../store/sessionStore";
 import { useDragResize } from "../hooks/useDragResize";
+import { useTransientFlag } from "../hooks/useTransientFlag";
 import { groupSessionsByRecency } from "../lib/sessionGroups";
 import styles from "./Sidebar.module.css";
 
@@ -165,7 +166,7 @@ export default function Sidebar() {
 function SessionRow({ session, isActive, onLoad, onDelete }) {
   const [hovered, setHovered] = useState(false);
   const [titleHovered, setTitleHovered] = useState(false);
-  const [confirming, setConfirming] = useState(false);
+  const [confirming, showConfirming, hideConfirming] = useTransientFlag(3000);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
   const [regenerating, setRegenerating] = useState(false);
@@ -178,20 +179,14 @@ function SessionRow({ session, isActive, onLoad, onDelete }) {
   const updateChatSession = useSessionStore((s) => s.updateChatSession);
   const regenerateTitle = useSessionStore((s) => s.regenerateTitle);
 
-  useEffect(() => {
-    if (!confirming) return;
-    const id = setTimeout(() => setConfirming(false), 3000);
-    return () => clearTimeout(id);
-  }, [confirming]);
-
   const handleTrashClick = (e) => {
     e.stopPropagation();
-    setConfirming(true);
+    showConfirming();
   };
 
   const handleCancel = (e) => {
     e.stopPropagation();
-    setConfirming(false);
+    hideConfirming();
   };
 
   const startEdit = (e) => {
@@ -245,7 +240,7 @@ function SessionRow({ session, isActive, onLoad, onDelete }) {
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => {
         setHovered(false);
-        setConfirming(false);
+        hideConfirming();
         setTitleHovered(false);
       }}
       className={rowClass}

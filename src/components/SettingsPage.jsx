@@ -6,6 +6,7 @@ import { useUiStore } from "../store/uiStore";
 import { useSettingsStore, SETTINGS_DEFAULTS } from "../store/settingsStore";
 import { useSessionStore } from "../store/sessionStore";
 import { db } from "../lib/db";
+import { useTransientFlag } from "../hooks/useTransientFlag";
 import styles from "./SettingsPage.module.css";
 
 // Minimal settings page (scope A). Three sections: appearance, default model,
@@ -44,8 +45,8 @@ export default function SettingsPage() {
   // Where the agent log lives (resolved by Rust — it owns app_data_dir), so the
   // user can open it in an editor instead of hunting for the path.
   const [agentLogPath, setAgentLogPath] = useState(null);
-  const [agentLogCleared, setAgentLogCleared] = useState(false);
-  const [agentLogCopied, setAgentLogCopied] = useState(false);
+  const [agentLogCleared, flashAgentLogCleared] = useTransientFlag(2000);
+  const [agentLogCopied, flashAgentLogCopied] = useTransientFlag(2000);
 
   useEffect(() => {
     let cancelled = false;
@@ -59,7 +60,7 @@ export default function SettingsPage() {
 
   // Model picker state
   const [modelOpen, setModelOpen] = useState(false);
-  const [modelSaved, setModelSaved] = useState(false);
+  const [modelSaved, flashModelSaved] = useTransientFlag(1200);
   const modelRootRef = useRef(null);
 
   // Merged, deduped, alphabetically sorted list of model names. Only models
@@ -111,8 +112,7 @@ export default function SettingsPage() {
   const pickModel = (name) => {
     setDefaultModel(name);
     setModelOpen(false);
-    setModelSaved(true);
-    setTimeout(() => setModelSaved(false), 1200);
+    flashModelSaved();
   };
 
   const handleExport = async () => {
@@ -361,8 +361,7 @@ export default function SettingsPage() {
               onClick={async () => {
                 try {
                   await navigator.clipboard.writeText(agentLogPath);
-                  setAgentLogCopied(true);
-                  setTimeout(() => setAgentLogCopied(false), 2000);
+                  flashAgentLogCopied();
                 } catch {
                   // Clipboard can be unavailable; the path is selectable anyway.
                 }
@@ -383,8 +382,7 @@ export default function SettingsPage() {
               className={styles.secondaryBtn}
               onClick={async () => {
                 await db.clearAgentLog();
-                setAgentLogCleared(true);
-                setTimeout(() => setAgentLogCleared(false), 2000);
+                flashAgentLogCleared();
               }}
               title="Delete the current log so the next run starts clean"
             >

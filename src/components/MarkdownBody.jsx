@@ -25,12 +25,13 @@
 // `components` overrides), NOT in `index.css` — the global `.markdown-body …`
 // block there is dead because the component applies a hashed CSS-module class.
 
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import MathSpan from "./MathSpan";
 import { normalizeMathDelimiters } from "../lib/mathDelimiters";
+import { useTransientFlag } from "../hooks/useTransientFlag";
 import { open } from "@tauri-apps/plugin-shell";
 
 const MONO = "'JetBrains Mono', monospace";
@@ -49,7 +50,7 @@ const MONO = "'JetBrains Mono', monospace";
 export function buildMarkdownComponents(t) {
   return {
     code({ className, children, ...props }) {
-      const [copied, setCopied] = useState(false);
+      const [copied, flashCopied] = useTransientFlag(1500);
       const classes = (className || "").split(" ");
       if (classes.includes("language-math")) {
         return (
@@ -64,8 +65,7 @@ export function buildMarkdownComponents(t) {
         const text = String(children).replace(/\n$/, "");
         try {
           await navigator.clipboard.writeText(text);
-          setCopied(true);
-          setTimeout(() => setCopied(false), 1500);
+          flashCopied();
         } catch {
           // ignore
         }
