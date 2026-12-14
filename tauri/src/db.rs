@@ -368,25 +368,7 @@ impl Database {
             .into_iter()
             .map(|mut s| {
                 // Load side chat stubs
-                let mut sc_stmt = conn
-                    .prepare(
-                        "SELECT id, model, title, parent_side_chat_id, web_search FROM side_chats WHERE session_id = ? ORDER BY position",
-                    )
-                    .unwrap();
-                s.side_chats = sc_stmt
-                    .query_map(params![s.id], |row| {
-                        Ok(SideChat {
-                            id: row.get(0)?,
-                            model: row.get(1)?,
-                            messages: vec![],
-                            title: row.get(2)?,
-                            parent_side_chat_id: row.get(3)?,
-                            web_search: row.get::<_, Option<i64>>(4)?.map(|v| v != 0),
-                        })
-                    })
-                    .unwrap()
-                    .filter_map(|r| r.ok())
-                    .collect();
+                s.side_chats = load_side_chat_stubs(&conn, &s.id);
 
                 // Active side chat
                 if let Ok(active) = conn.query_row(
@@ -410,73 +392,25 @@ impl Database {
             .unwrap();
 
         let messages: Vec<Message> = stmt
-            .query_map(params![session_id], |row| {
-                let images_str: String = row.get(3)?;
-                let tool_calls_str: String = row.get(4)?;
-                let files_str: String = row.get(5)?;
-                Ok(Message {
-                    id: row.get(0)?,
-                    role: row.get(1)?,
-                    content: row.get(2)?,
-                    images: serde_json::from_str(&images_str).unwrap_or_default(),
-                    tool_calls: serde_json::from_str(&tool_calls_str).unwrap_or_default(),
-                    files: serde_json::from_str(&files_str).unwrap_or_default(),
-                    thinking: row.get(6)?,
-                    position: row.get(7)?,
-                    is_streaming: false,
-                })
-            })
+            .query_map(params![session_id], message_from_row)
             .unwrap()
             .filter_map(|r| r.ok())
             .collect();
 
-        let side_chats: Vec<SideChat> = {
-            let mut sc_stmt = conn
-                .prepare("SELECT id, model, title, parent_side_chat_id, web_search FROM side_chats WHERE session_id = ? ORDER BY position")
-                .unwrap();
-
-            sc_stmt
-                .query_map(params![session_id], |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, Option<String>>(2)?,
-                        row.get::<_, Option<String>>(3)?,
-                        row.get::<_, Option<i64>>(4)?.map(|v| v != 0),
-                    ))
-                })
-                .unwrap()
-                .filter_map(|r| r.ok())
-                .map(|(sc_id, model, title, parent_side_chat_id, web_search)| {
-                    let mut msg_stmt = conn
-                        .prepare("SELECT id, role, content, images, tool_calls, files, thinking, position FROM side_chat_messages WHERE side_chat_id = ? ORDER BY position")
-                        .unwrap();
-
-                    let messages: Vec<Message> = msg_stmt
-                        .query_map(params![sc_id], |row| {
-                            let images_str: String = row.get(3)?;
-                            let tool_calls_str: String = row.get(4)?;
-                            let files_str: String = row.get(5)?;
-                            Ok(Message {
-                                id: row.get(0)?,
-                                role: row.get(1)?,
-                                content: row.get(2)?,
-                                images: serde_json::from_str(&images_str).unwrap_or_default(),
-                                tool_calls: serde_json::from_str(&tool_calls_str).unwrap_or_default(),
-                                files: serde_json::from_str(&files_str).unwrap_or_default(),
-                                thinking: row.get(6)?,
-                                position: row.get(7)?,
-                                is_streaming: false,
-                            })
-                        })
-                        .unwrap()
-                        .filter_map(|r| r.ok())
-                        .collect();
-
-                    SideChat { id: sc_id, model, messages, title, parent_side_chat_id, web_search }
-                })
-                .collect()
-        };
+        let side_chats: Vec<SideChat> = load_side_chat_stubs(&conn, session_id)
+            .into_iter()
+            .map(|mut sc| {
+                let mut msg_stmt = conn
+                    .prepare("SELECT id, role, content, images, tool_calls, files, thinking, position FROM side_chat_messages WHERE side_chat_id = ? ORDER BY position")
+                    .unwrap();
+                sc.messages = msg_stmt
+                    .query_map(params![sc.id], message_from_row)
+                    .unwrap()
+                    .filter_map(|r| r.ok())
+                    .collect();
+                sc
+            })
+            .collect();
 
         SessionMessages {
             messages,
@@ -746,6 +680,52 @@ impl Database {
         )
         .ok();
     }
+}
+
+/// One message row, in the column order both loaders select:
+/// `id, role, content, images, tool_calls, files, thinking, position`.
+///
+/// A corrupt JSON column degrades to the empty value instead of failing the
+/// row: the loaders `filter_map` away errors, so returning `Err` here would
+/// silently drop a message that is still visible in the DB.
+fn message_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Message> {
+    let images: String = row.get(3)?;
+    let tool_calls: String = row.get(4)?;
+    let files: String = row.get(5)?;
+    Ok(Message {
+        id: row.get(0)?,
+        role: row.get(1)?,
+        content: row.get(2)?,
+        images: serde_json::from_str(&images).unwrap_or_default(),
+        tool_calls: serde_json::from_str(&tool_calls).unwrap_or_default(),
+        files: serde_json::from_str(&files).unwrap_or_default(),
+        thinking: row.get(6)?,
+        position: row.get(7)?,
+        is_streaming: false,
+    })
+}
+
+/// A session's side chats in display order, without their messages — the shape
+/// the sidebar needs at startup, and the outer half of the full load.
+fn load_side_chat_stubs(conn: &Connection, session_id: &str) -> Vec<SideChat> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, model, title, parent_side_chat_id, web_search FROM side_chats WHERE session_id = ? ORDER BY position",
+        )
+        .unwrap();
+    let rows = stmt
+        .query_map(params![session_id], |row| {
+            Ok(SideChat {
+                id: row.get(0)?,
+                model: row.get(1)?,
+                messages: vec![],
+                title: row.get(2)?,
+                parent_side_chat_id: row.get(3)?,
+                web_search: row.get::<_, Option<i64>>(4)?.map(|v| v != 0),
+            })
+        })
+        .unwrap();
+    rows.filter_map(|r| r.ok()).collect()
 }
 
 /// Sync `messages` (the full desired state for one chat) into `table` inside
@@ -1322,5 +1302,88 @@ mod tests {
 
         std::fs::remove_dir_all(&dir).ok();
         std::fs::remove_dir_all(&dir2).ok();
+    }
+
+    // Both message loaders (session messages, side-chat messages) read the same
+    // columns in the same order; these two pin that contract.
+    #[test]
+    fn side_chat_messages_round_trip_json_columns() {
+        let dir =
+            std::env::temp_dir().join(format!("luma_message_columns_test_{}", std::process::id()));
+        let db = Database::new(dir.clone());
+        db.save_session("s1", "Main", "m", None);
+        db.upsert_side_chat("s1", "sc1", "m", 0, None, None);
+
+        let mut m = msg("scm1", "assistant", "hi");
+        m.images = vec!["data:image/png;base64,AAA".to_string()];
+        m.thinking = "why".to_string();
+        m.position = 3;
+        let mut m2 = msg("scm2", "user", "again");
+        m2.position = 9;
+        db.save_side_chat_messages("sc1", &[m, m2]);
+
+        let loaded = db.load_session_messages("s1");
+        let messages = &loaded.side_chats[0].messages;
+        assert_eq!(messages[0].images, vec!["data:image/png;base64,AAA"]);
+        assert_eq!(messages[0].thinking, "why");
+        assert!(!messages[0].is_streaming);
+        // `sync_messages` derives `position` from array order; the field on the
+        // struct is not what gets stored.
+        assert_eq!(
+            messages.iter().map(|m| m.position).collect::<Vec<_>>(),
+            [0, 1]
+        );
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_corrupt_json_column_degrades_to_empty_instead_of_dropping_the_row() {
+        let dir =
+            std::env::temp_dir().join(format!("luma_message_corrupt_test_{}", std::process::id()));
+        let db = Database::new(dir.clone());
+        db.save_session("s1", "Main", "m", None);
+        db.upsert_side_chat("s1", "sc1", "m", 0, None, None);
+        db.conn
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO side_chat_messages (id, side_chat_id, role, content, images, tool_calls, files, thinking, position)
+                 VALUES ('m1','sc1','assistant','hi','not json','not json','not json','',0)",
+                [],
+            )
+            .unwrap();
+
+        let loaded = db.load_session_messages("s1");
+        let messages = &loaded.side_chats[0].messages;
+        assert_eq!(messages.len(), 1, "a bad column must not drop the message");
+        assert!(messages[0].images.is_empty());
+        assert!(messages[0].tool_calls.is_empty());
+        assert!(messages[0].files.is_empty());
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn side_chat_stubs_keep_their_order_and_parent_link() {
+        let dir = std::env::temp_dir().join(format!("luma_side_stubs_test_{}", std::process::id()));
+        let db = Database::new(dir.clone());
+        db.save_session("s1", "Main", "m", None);
+        db.upsert_side_chat("s1", "a", "m", 0, None, None);
+        db.upsert_side_chat("s1", "b", "m", 1, Some("a"), Some(true));
+
+        // Startup uses the stubs; opening the session uses the loaded list.
+        let stubs = db.load_sessions()[0].side_chats.clone();
+        let loaded = db.load_session_messages("s1").side_chats;
+        for list in [stubs, loaded] {
+            assert_eq!(
+                list.iter().map(|sc| sc.id.as_str()).collect::<Vec<_>>(),
+                ["a", "b"]
+            );
+            assert_eq!(list[1].parent_side_chat_id.as_deref(), Some("a"));
+            assert_eq!(list[1].web_search, Some(true));
+        }
+
+        std::fs::remove_dir_all(&dir).ok();
     }
 }
