@@ -1,8 +1,8 @@
 use scraper::{Html, Selector};
-use serde::Serialize;
 use std::time::Duration;
 
 use super::html::{html_to_readable_text, USER_AGENT};
+use super::results::{FetchResult, Link};
 
 /// Cap on how many bytes of a page body we download. The extracted content is
 /// truncated to 8000 chars anyway, so multi-megabyte pages only waste memory
@@ -10,22 +10,6 @@ use super::html::{html_to_readable_text, USER_AGENT};
 /// the entire body unbounded). 2 MB of HTML is far more than enough source
 /// material for an 8000-char extract.
 const MAX_HTML_BYTES: usize = 2 * 1024 * 1024;
-
-#[derive(Debug, Serialize)]
-struct FetchResult {
-    #[serde(rename = "httpStatus")]
-    http_status: u16,
-    title: String,
-    url: String,
-    content: String,
-    links: Vec<Link>,
-}
-
-#[derive(Debug, Serialize)]
-struct Link {
-    text: String,
-    url: String,
-}
 
 pub async fn fetch_page(url: &str) -> String {
     if url.trim().is_empty() {

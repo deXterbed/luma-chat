@@ -2,6 +2,7 @@ mod fetch;
 mod fs;
 mod html;
 mod ollama_search;
+mod results;
 mod search;
 
 pub use fetch::fetch_page;

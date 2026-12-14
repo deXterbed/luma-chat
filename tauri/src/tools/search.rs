@@ -1,17 +1,10 @@
 use scraper::{Html, Selector};
-use serde::Serialize;
 use std::time::Duration;
 
 use super::html::USER_AGENT;
+use super::results::SearchResult;
 
 const DDG_HTML_ENDPOINT: &str = "https://html.duckduckgo.com/html/";
-
-#[derive(Debug, Serialize)]
-struct SearchResult {
-    title: String,
-    url: String,
-    snippet: String,
-}
 
 pub async fn search_web(query: &str, max_results: usize) -> String {
     if query.trim().is_empty() {

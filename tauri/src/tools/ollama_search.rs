@@ -7,34 +7,12 @@
 // the renderer can surface a prominent "upgrade or switch to DuckDuckGo"
 // banner instead of a silent per-tool error.
 
-use serde::Serialize;
 use std::time::Duration;
+
+use super::results::{FetchResult, Link, SearchResult};
 
 const SEARCH_ENDPOINT: &str = "https://ollama.com/api/web_search";
 const FETCH_ENDPOINT: &str = "https://ollama.com/api/web_fetch";
-
-#[derive(Debug, Serialize)]
-struct SearchResult {
-    title: String,
-    url: String,
-    snippet: String,
-}
-
-#[derive(Debug, Serialize)]
-struct FetchResult {
-    #[serde(rename = "httpStatus")]
-    http_status: u16,
-    title: String,
-    url: String,
-    content: String,
-    links: Vec<Link>,
-}
-
-#[derive(Debug, Serialize)]
-struct Link {
-    text: String,
-    url: String,
-}
 
 pub async fn search_web_ollama(query: &str, max_results: usize, api_key: &str) -> String {
     if query.trim().is_empty() {
