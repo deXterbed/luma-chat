@@ -4,6 +4,7 @@ import ModelPicker from "./ModelPicker";
 import InputArea from "./InputArea";
 import { useStreamingChat } from "../hooks/useStreamingChat";
 import { useTransientFlag } from "../hooks/useTransientFlag";
+import { useAutoScroll } from "../hooks/useAutoScroll";
 import { useUiStore } from "../store/uiStore";
 import { useSettingsStore } from "../store/settingsStore";
 import { useSessionStore } from "../store/sessionStore";
@@ -300,69 +301,22 @@ export default function ChatPane({
   const [deleteConfirming, showDeleteConfirming, hideDeleteConfirming] =
     useTransientFlag(3000);
 
-  const [autoScrollEnabled, setAutoScrollEnabled] = useState(false);
-  const scrollContainerRef = useRef(null);
-  const nearBottomRef = useRef(true);
-  const justSentRef = useRef(false);
-  // Tracks previous messages count. A jump in length (loading a session,
-  // re-sending) signals "new content was added" — distinct from streaming
-  // token updates that grow `content` in place. We use this to scroll to
-  // the bottom when opening an existing session.
-  const prevMessagesCountRef = useRef(0);
-
-  useEffect(() => {
-    const prev = prevMessagesCountRef.current;
-    const grew = messages.length > prev;
-    prevMessagesCountRef.current = messages.length;
-
-    if (
-      grew ||
-      (autoScrollEnabled && nearBottomRef.current) ||
-      justSentRef.current
-    ) {
-      justSentRef.current = false;
-      // Scroll on next frame so the new message is mounted and the container
-      // has the new scrollHeight.
-      requestAnimationFrame(() => {
-        if (scrollContainerRef.current) {
-          scrollContainerRef.current.scrollTop =
-            scrollContainerRef.current.scrollHeight;
-        }
-      });
-    }
-  }, [messages, autoScrollEnabled]);
-
-  useEffect(() => {
-    const el = scrollContainerRef.current;
-    if (!el) return;
-    const onScroll = () => {
-      nearBottomRef.current =
-        el.scrollHeight - el.scrollTop - el.clientHeight < 50;
-    };
-    el.addEventListener("scroll", onScroll, { passive: true });
-    return () => el.removeEventListener("scroll", onScroll);
-  }, []);
-
-  const toggleAutoScroll = () => {
-    setAutoScrollEnabled((v) => {
-      if (!v && scrollContainerRef.current) {
-        nearBottomRef.current = true;
-        scrollContainerRef.current.scrollTop =
-          scrollContainerRef.current.scrollHeight;
-      }
-      return !v;
-    });
-  };
+  const {
+    containerRef: scrollContainerRef,
+    enabled: autoScrollEnabled,
+    toggle: toggleAutoScroll,
+    markSent,
+  } = useAutoScroll(messages);
 
   // The third argument is the attached text files. Dropping it here is silent:
   // the message still sends, just without the file, so it has to be forwarded
   // verbatim rather than re-listed.
   const onSend = useCallback(
     (text, images, files) => {
-      justSentRef.current = true;
+      markSent();
       handleSend(text, images, files);
     },
-    [handleSend],
+    [handleSend, markSent],
   );
 
   return (
