@@ -137,3 +137,27 @@ export function buildAttachmentBlock(files) {
     parts.join("\n\n"),
   ].join("\n");
 }
+
+/** A File's bytes as base64, without the data-URL prefix. */
+export function fileToBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result.split(",")[1]);
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
+/**
+ * The `{base64, name, preview}` triple the composer keeps for one image: the
+ * payload for Ollama, the chip label, and the object URL the thumbnail uses.
+ * Picked files always have a name; a pasted image may not, so `fallbackName`
+ * stands in.
+ */
+export async function toAttachedImage(file, fallbackName) {
+  return {
+    base64: await fileToBase64(file),
+    name: file.name || fallbackName,
+    preview: URL.createObjectURL(file),
+  };
+}

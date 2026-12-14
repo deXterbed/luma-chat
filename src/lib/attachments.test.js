@@ -1,16 +1,59 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import {
   ACCEPT_ATTRIBUTE,
   MAX_FILE_BYTES,
   attachProblem,
   attachmentKind,
   buildAttachmentBlock,
+  fileToBase64,
   fileToText,
+  toAttachedImage,
   unsupportedNotice,
 } from "./attachments";
 
 const file = (name, type = "", content = "x") =>
   new File([content], name, { type });
+
+describe("fileToBase64", () => {
+  it("returns the payload without the data-URL prefix", async () => {
+    const encoded = await fileToBase64(file("a.png", "image/png", "hi"));
+
+    expect(encoded).not.toContain("data:");
+    expect(atob(encoded)).toBe("hi");
+  });
+
+  it("handles an empty file", async () => {
+    await expect(fileToBase64(file("empty.txt", "", ""))).resolves.toBe("");
+  });
+});
+
+describe("toAttachedImage", () => {
+  let originalCreateObjectURL;
+
+  beforeEach(() => {
+    originalCreateObjectURL = URL.createObjectURL;
+    URL.createObjectURL = vi.fn(() => "blob:preview");
+  });
+
+  afterEach(() => {
+    if (originalCreateObjectURL) URL.createObjectURL = originalCreateObjectURL;
+    else delete URL.createObjectURL;
+  });
+
+  it("carries the base64, the name, and a preview URL", async () => {
+    const image = await toAttachedImage(file("shot.png", "image/png", "hi"));
+
+    expect(image.name).toBe("shot.png");
+    expect(image.preview).toBe("blob:preview");
+    expect(atob(image.base64)).toBe("hi");
+  });
+
+  it("falls back to a name for a pasted image", async () => {
+    const image = await toAttachedImage(file("", "image/png"), "pasted-image.png");
+
+    expect(image.name).toBe("pasted-image.png");
+  });
+});
 
 describe("attachmentKind", () => {
   it("classifies an image by MIME", () => {

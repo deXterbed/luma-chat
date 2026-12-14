@@ -67,16 +67,6 @@ export async function listLocalModels() {
   }
 }
 
-// Convert File to base64 for vision models
-export async function fileToBase64(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result.split(",")[1]);
-    reader.onerror = reject;
-    reader.readAsDataURL(file);
-  });
-}
-
 // =============================================================================
 // Tool-calling streaming chat
 // =============================================================================

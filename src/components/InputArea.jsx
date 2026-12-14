@@ -1,6 +1,5 @@
 import { useRef, useEffect, useState, useCallback, useMemo } from "react";
 import { Send, Square, Paperclip, X, FileText } from "lucide-react";
-import { fileToBase64 } from "../lib/ollama";
 import {
   ACCEPT_ATTRIBUTE,
   IMAGE_TYPES,
@@ -8,6 +7,7 @@ import {
   attachProblem,
   attachmentKind,
   fileToText,
+  toAttachedImage,
   unsupportedNotice,
 } from "../lib/attachments";
 import { matchCommands } from "../lib/commands";
@@ -307,11 +307,7 @@ export default function InputArea({
     }
 
     const convertedImages = await Promise.all(
-      images.map(async (f) => ({
-        base64: await fileToBase64(f),
-        name: f.name,
-        preview: URL.createObjectURL(f),
-      })),
+      images.map((f) => toAttachedImage(f)),
     );
     const readText = await Promise.all(
       texts.map(async (f) => {
@@ -350,14 +346,7 @@ export default function InputArea({
     const rejected = items.filter((i) => !IMAGE_TYPES.includes(i.type));
 
     const converted = await Promise.all(
-      accepted.map(async (item) => {
-        const file = item.getAsFile();
-        return {
-          base64: await fileToBase64(file),
-          name: file.name || "pasted-image.png",
-          preview: URL.createObjectURL(file),
-        };
-      }),
+      accepted.map((item) => toAttachedImage(item.getAsFile(), "pasted-image.png")),
     );
     setAttachedImages((prev) => [...prev, ...converted]);
     setAttachNotice(rejected.length > 0 ? unsupportedNotice(null) : "");
