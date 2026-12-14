@@ -1127,6 +1127,29 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// A new smoke test that opens the legacy DB directly would fail on a clean
+    /// machine and take `npm run check` with it, so every read has to go through
+    /// `legacy_db_if_present`. Pin that with a source scan.
+    #[test]
+    fn legacy_db_is_only_read_through_the_probe() {
+        let needle = concat!("dirs_next", "()");
+        let offenders: Vec<&str> = include_str!("db.rs")
+            .lines()
+            .filter(|line| line.contains(needle) && !line.trim_start().starts_with("//"))
+            .filter(|line| {
+                !line.contains("fn dirs_next")
+                    && !line.contains("legacy_db_if_present(")
+                    && !line.contains("join(\"luma.db\")")
+            })
+            .map(|line| line.trim())
+            .collect();
+        assert!(
+            offenders.is_empty(),
+            "read the legacy DB through legacy_db_if_present(), not directly: {:?}",
+            offenders
+        );
+    }
+
     #[test]
     fn test_session_serialization() {
         let Some(db) = legacy_db_if_present(PathBuf::from(dirs_next())) else {

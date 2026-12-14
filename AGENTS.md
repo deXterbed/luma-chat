@@ -46,7 +46,7 @@ fully green on a config that cannot build. Run a build after touching `bundle`.
 - **Tauri CLI**: `npm install` pulls `@tauri-apps/cli`
 - **Icons**: Generate with `cargo tauri icon path/to/source.png` (1024x1024 recommended)
 - **macOS/Xcode**: any link step fails with "You have not agreed to the Xcode license agreements" until `sudo xcodebuild -license accept` is run once. `cc --version` reproduces it in one line — don't go looking in the Rust code for it.
-- **Three `cargo test` cases read the legacy Electron-era DB** (`test_load_sessions_from_existing_db`, `test_session_serialization`, `test_serialization_matches_frontend`) and skip themselves when the file is absent, so `cargo test` — and therefore `npm run check` — passes on a clean machine and in CI. Point the legacy-dir env var at a temp dir (`APPDATA` on Windows) to exercise the skip path locally, but don't override `HOME`/`USERPROFILE` — rustup can't find its toolchain without them; see `docs/architecture/database.md`.
+- **Three `cargo test` cases read the legacy Electron-era DB** (`test_load_sessions_from_existing_db`, `test_session_serialization`, `test_serialization_matches_frontend`) and skip themselves when the file is absent, so `cargo test` — and therefore `npm run check` — passes on a clean machine and in CI. Read it through `legacy_db_if_present`; `legacy_db_is_only_read_through_the_probe` fails on a direct open. Point the legacy-dir env var at a temp dir (`APPDATA` on Windows) to exercise the skip path locally, but don't override `HOME`/`USERPROFILE` — rustup can't find its toolchain without them; see `docs/architecture/database.md`.
 
 ## How work happens
 
