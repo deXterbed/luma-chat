@@ -1,4 +1,4 @@
-import { useRef, useEffect, useState, useCallback, useMemo } from "react";
+import { useRef, useEffect, useState, useCallback } from "react";
 import { Send, Square, Paperclip, X, FileText } from "lucide-react";
 import {
   ACCEPT_ATTRIBUTE,
@@ -10,18 +10,9 @@ import {
   toAttachedImage,
   unsupportedNotice,
 } from "../lib/attachments";
-import { matchCommands } from "../lib/commands";
-import { activeMention, insertMention } from "../lib/fileMentions";
-import {
-  filterFiles,
-  loadProjectFiles,
-  projectFilesKey,
-  NO_FILES,
-} from "../lib/projectFiles";
+import { useCommandPalette } from "../hooks/useCommandPalette";
+import { useMentionAutocomplete } from "../hooks/useMentionAutocomplete";
 import styles from "./InputArea.module.css";
-
-// Files offered at once in the `@` popup.
-const MAX_MENTION_MATCHES = 8;
 
 export default function InputArea({
   onSend,
@@ -45,19 +36,19 @@ export default function InputArea({
   // never yields a path.
   const [attachedFiles, setAttachedFiles] = useState([]);
   const [attachNotice, setAttachNotice] = useState("");
-  const [cmdIndex, setCmdIndex] = useState(0);
-  const [cmdDismissed, setCmdDismissed] = useState(false);
-  // `@`-mention autocomplete: the token the caret sits inside (see
-  // lib/fileMentions), and the index of files loaded for the attached roots.
-  const [mention, setMention] = useState(null);
-  const [files, setFiles] = useState(NO_FILES);
-  const [activeIndex, setActiveIndex] = useState(0);
-  // The `@` the user Escaped out of, so the popup stays closed while the caret
-  // remains in that same token.
-  const dismissedRef = useRef(null);
 
   const fileInputRef = useRef(null);
   const textareaRef = useRef(null);
+
+  // `@`-mention autocomplete: it follows the textarea's own caret and restores
+  // it after a pick, so it needs the ref, not just the value.
+  const mentions = useMentionAutocomplete({
+    input,
+    codebase,
+    projectRoots,
+    textareaRef,
+    setInput,
+  });
 
   // The notice is transient; anything longer-lived belongs in the transcript.
   useEffect(() => {
@@ -104,16 +95,6 @@ export default function InputArea({
     textareaRef.current.focus();
   }, [focusNonce, autoFocus]);
 
-  // Slash-command palette. It opens while the input is a bare `/...` token
-  // with no whitespace yet — type a space (to add args) and it steps out of
-  // the way so Enter sends normally. `matchCommands` is the shared registry.
-  const cmdPrefix = /^\/\S*$/.test(input) ? input : null;
-  const cmdMatches =
-    cmdPrefix && !cmdDismissed && !isStreaming ? matchCommands(cmdPrefix) : [];
-  const paletteOpen = cmdMatches.length > 0;
-  // Named distinctly from the `@` popup's `activeIndex` so the two pickers can
-  // coexist in one component.
-  const cmdActiveIndex = Math.min(cmdIndex, cmdMatches.length - 1);
 
   const doSend = useCallback(
     (overrideText) => {
@@ -130,148 +111,25 @@ export default function InputArea({
       setAttachedImages([]);
       setAttachedFiles([]);
       setAttachNotice("");
-      setCmdIndex(0);
-      setCmdDismissed(false);
-      setMention(null);
+      mentions.reset();
     },
-    [input, attachedImages, attachedFiles, isStreaming, onSend],
+    [input, attachedImages, attachedFiles, isStreaming, onSend, mentions.reset],
   );
 
-  // ── @-mention autocomplete ──
-
-  // Load the index for the attached roots. The dep is `projectFilesKey` (a
-  // string) rather than the array, so a parent's fresh array identity doesn't
-  // re-fire the walk on every render.
-  const rootsKey = projectFilesKey(projectRoots);
-  useEffect(() => {
-    if (!codebase || !rootsKey) {
-      setFiles(NO_FILES);
-      return;
-    }
-    let alive = true;
-    loadProjectFiles(projectRoots).then((list) => {
-      if (alive) setFiles(list);
-    });
-    return () => {
-      alive = false;
-    };
-    // `projectRoots` is read through `rootsKey` above, so it is intentionally
-    // not a dependency — re-running on its array identity would defeat the key.
-  }, [codebase, rootsKey]);
-
-  const matches = useMemo(
-    () =>
-      mention ? filterFiles(files, mention.query, MAX_MENTION_MATCHES) : [],
-    [mention, files],
-  );
-
-  // Recompute the active token from the textarea's own value and caret, so the
-  // popup follows the cursor instead of only the last keystroke. Called on
-  // change and on click; deliberately not on keyup, which would reset the
-  // highlight on every arrow-key press.
-  const syncMention = useCallback(
-    (value, caret) => {
-      if (!codebase) {
-        setMention(null);
-        return;
-      }
-      const found = activeMention(value, caret ?? value.length);
-      if (!found) {
-        dismissedRef.current = null;
-        setMention(null);
-        return;
-      }
-      if (dismissedRef.current === found.start) {
-        setMention(null);
-        return;
-      }
-      setMention(found);
-      setActiveIndex(0);
-    },
-    [codebase],
-  );
-
-  const resync = useCallback(() => {
-    const el = textareaRef.current;
-    if (el) syncMention(el.value, el.selectionStart);
-  }, [syncMention]);
-
-  const pickMention = useCallback(
-    (file) => {
-      if (!file || !mention) return;
-      const { text, caret } = insertMention(input, mention, file);
-      setInput(text);
-      dismissedRef.current = null;
-      setMention(null);
-      setActiveIndex(0);
-      // Put the caret back after the inserted path, the same way the prefill
-      // effect moves it.
-      requestAnimationFrame(() => {
-        const el = textareaRef.current;
-        if (!el) return;
-        el.focus();
-        el.selectionStart = caret;
-        el.selectionEnd = caret;
-      });
-    },
-    [input, mention],
-  );
+  // Slash-command palette (see hooks/useCommandPalette). It steps aside while a
+  // reply is streaming, so Enter stops meaning "send" only when it is open.
+  const palette = useCommandPalette({
+    input,
+    isStreaming,
+    setInput,
+    send: doSend,
+  });
 
   const handleKeyDown = (e) => {
-    // The `@` popup owns the arrow/Enter/Tab/Escape keys only while it has a
-    // selection to act on (codex #12643: with no match, Enter still sends).
-    if (mention && matches.length > 0) {
-      if (e.key === "ArrowDown") {
-        e.preventDefault();
-        setActiveIndex((i) => (i + 1) % matches.length);
-        return;
-      }
-      if (e.key === "ArrowUp") {
-        e.preventDefault();
-        setActiveIndex((i) => (i - 1 + matches.length) % matches.length);
-        return;
-      }
-      if (e.key === "Enter" || e.key === "Tab") {
-        e.preventDefault();
-        pickMention(matches[activeIndex] || matches[0]);
-        return;
-      }
-      if (e.key === "Escape") {
-        e.preventDefault();
-        dismissedRef.current = mention.start;
-        setMention(null);
-        return;
-      }
-    }
-    if (paletteOpen) {
-      if (e.key === "ArrowDown") {
-        e.preventDefault();
-        setCmdIndex((i) => (i + 1) % cmdMatches.length);
-        return;
-      }
-      if (e.key === "ArrowUp") {
-        e.preventDefault();
-        setCmdIndex((i) => (i - 1 + cmdMatches.length) % cmdMatches.length);
-        return;
-      }
-      if (e.key === "Escape") {
-        e.preventDefault();
-        setCmdDismissed(true);
-        return;
-      }
-      if (e.key === "Tab") {
-        // Complete in place (trailing space closes the palette) so the user
-        // can append args, e.g. "/summarise keep it to 3 bullets".
-        e.preventDefault();
-        setInput(cmdMatches[cmdActiveIndex].name + " ");
-        return;
-      }
-      if (e.key === "Enter") {
-        e.preventDefault();
-        doSend(cmdMatches[cmdActiveIndex].name);
-        return;
-      }
-    }
+    // Each popup owns its keys only while it has something to act on: with no
+    // `@` match, Enter still sends (codex #12643).
+    if (mentions.handleKeyDown(e)) return;
+    if (palette.handleKeyDown(e)) return;
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       doSend();
@@ -370,19 +228,19 @@ export default function InputArea({
       className={`${styles.wrapper} ${compact ? styles.wrapperCompact : ""}`}
     >
       {/* @-mention autocomplete, above the input row */}
-      {mention && matches.length > 0 && (
+      {mentions.open && (
         <div
           className={`${styles.mentionList} ${compact ? styles.mentionListCompact : ""}`}
         >
-          {matches.map((file, i) => (
+          {mentions.matches.map((file, i) => (
             <button
               key={file}
               // Keep focus in the textarea — a focus shift on mousedown is what
               // makes a pick feel like it stole the caret.
               onMouseDown={(e) => e.preventDefault()}
-              onClick={() => pickMention(file)}
-              onMouseEnter={() => setActiveIndex(i)}
-              className={`${styles.mentionItem} ${i === activeIndex ? styles.mentionItemActive : ""}`}
+              onClick={() => mentions.pick(file)}
+              onMouseEnter={() => mentions.setActiveIndex(i)}
+              className={`${styles.mentionItem} ${i === mentions.activeIndex ? styles.mentionItemActive : ""}`}
             >
               {file}
             </button>
@@ -437,16 +295,16 @@ export default function InputArea({
       )}
 
       <div className={styles.inputRow}>
-        {paletteOpen && (
+        {palette.open && (
           <div className={styles.cmdPalette}>
-            {cmdMatches.map((c, i) => (
+            {palette.matches.map((c, i) => (
               <button
                 key={c.name}
                 type="button"
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => doSend(c.name)}
-                onMouseEnter={() => setCmdIndex(i)}
-                className={`${styles.cmdItem} ${i === cmdActiveIndex ? styles.cmdItemActive : ""}`}
+                onMouseEnter={() => palette.setActiveIndex(i)}
+                className={`${styles.cmdItem} ${i === palette.activeIndex ? styles.cmdItemActive : ""}`}
               >
                 <span className={styles.cmdName}>{c.name}</span>
                 <span className={styles.cmdDesc}>{c.description}</span>
@@ -475,11 +333,9 @@ export default function InputArea({
           value={input}
           onChange={(e) => {
             setInput(e.target.value);
-            setCmdIndex(0);
-            setCmdDismissed(false);
-            syncMention(e.target.value, e.target.selectionStart);
+            mentions.sync(e.target.value, e.target.selectionStart);
           }}
-          onClick={resync}
+          onClick={mentions.resync}
           onKeyDown={handleKeyDown}
           onPaste={handlePaste}
           placeholder={placeholder}
