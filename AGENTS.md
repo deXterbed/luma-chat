@@ -24,9 +24,10 @@ npm run lint       # cargo fmt --check + clippy --all-targets -- -D warnings. Th
                    # no JS linter — this is all of "the lint" for this repo.
 npm run audit:context # Budgets on AGENTS.md, resolve every doc it references, validate
                    # `.agents/skills` frontmatter. Runs first in `npm run check`.
-npm run check      # audit:context + lint + Vitest + `cargo check --all-targets`. The
-                   # pre-push gate: `cargo check` is what catches a missing/renamed
-                   # symbol, which `tauri dev`'s watcher only surfaces if it rebuilds.
+npm run check      # audit:context + lint + Vitest + `cargo test` + `cargo check
+                   # --all-targets`. The pre-push gate: `cargo check` is what catches a
+                   # missing/renamed symbol, which `tauri dev`'s watcher only surfaces
+                   # if it rebuilds.
 ```
 
 **Definition of done: `npm run check`.** It is the honest signal, not the `tauri dev` watcher.
@@ -45,7 +46,7 @@ fully green on a config that cannot build. Run a build after touching `bundle`.
 - **Tauri CLI**: `npm install` pulls `@tauri-apps/cli`
 - **Icons**: Generate with `cargo tauri icon path/to/source.png` (1024x1024 recommended)
 - **macOS/Xcode**: any link step fails with "You have not agreed to the Xcode license agreements" until `sudo xcodebuild -license accept` is run once. `cc --version` reproduces it in one line — don't go looking in the Rust code for it.
-- **`cargo test` has three environment-dependent failures** (`test_load_sessions_from_existing_db`, `test_session_serialization`, `test_serialization_matches_frontend`): they read the legacy Electron-era DB, so they fail on any clean machine. Everything else passing is the signal; `ci.yml` skips these by name — see `docs/architecture/database.md`.
+- **Three `cargo test` cases read the legacy Electron-era DB** (`test_load_sessions_from_existing_db`, `test_session_serialization`, `test_serialization_matches_frontend`) and skip themselves when the file is absent, so `cargo test` — and therefore `npm run check` — passes on a clean machine and in CI. Point the legacy-dir env var at a temp dir (`APPDATA` on Windows) to exercise the skip path locally, but don't override `HOME`/`USERPROFILE` — rustup can't find its toolchain without them; see `docs/architecture/database.md`.
 
 ## How work happens
 

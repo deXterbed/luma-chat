@@ -37,19 +37,10 @@ jobs:
       - name: Install frontend deps
         run: npm ci
 
-      # fmt + clippy (`-D warnings`) + the JS suite + `cargo check --all-targets`,
-      # which is the step that catches a name that doesn't exist — the class of
-      # error `tauri dev` only surfaces if its watcher happens to rebuild.
+      # fmt + clippy (`-D warnings`) + the JS suite + `cargo test` + `cargo check
+      # --all-targets`, which is the step that catches a name that doesn't exist —
+      # the class of error `tauri dev` only surfaces if its watcher happens to
+      # rebuild. The legacy-DB smoke tests skip themselves when no legacy DB is
+      # present, so the suite is environment-independent (see AGENTS.md).
       - name: Check
         run: npm run check
-
-      # The three skipped tests read a developer's legacy Electron DB and assert
-      # it has rows, so they fail on any machine that doesn't have one —
-      # environment-dependent, not a signal (see AGENTS.md).
-      - name: Rust tests
-        run: |
-          cd tauri
-          cargo test -- \
-            --skip test_load_sessions_from_existing_db \
-            --skip test_session_serialization \
-            --skip test_serialization_matches_frontend

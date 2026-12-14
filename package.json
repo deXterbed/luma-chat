@@ -16,7 +16,7 @@
     "test:all": "npm run test:run && npm run test:rust",
     "lint": "cd tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings",
     "audit:context": "node scripts/audit-context.mjs",
-    "check": "npm run audit:context && npm run lint && npm run test:run && cd tauri && cargo check --all-targets"
+    "check": "npm run audit:context && npm run lint && npm run test:run && cd tauri && cargo test && cargo check --all-targets"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.0.0",

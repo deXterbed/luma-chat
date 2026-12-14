@@ -1092,9 +1092,46 @@ mod tests {
         );
     }
 
+    /// The smoke tests read whichever legacy DB happens to exist on the machine.
+    /// Clean checkouts and CI have none, so they skip rather than fail: `cargo test`
+    /// is part of `npm run check`. Checks the file first because `Database::new`
+    /// would otherwise create an empty one.
+    fn legacy_db_if_present(dir: PathBuf) -> Option<Database> {
+        if !dir.join("luma.db").is_file() {
+            eprintln!(
+                "skipping: no legacy DB at {}",
+                dir.join("luma.db").display()
+            );
+            return None;
+        }
+        Some(Database::new(dir))
+    }
+
+    #[test]
+    fn legacy_db_probe_skips_a_missing_database() {
+        let dir = std::env::temp_dir().join(format!("luma_legacy_probe_{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir).unwrap();
+
+        assert!(
+            legacy_db_if_present(dir.clone()).is_none(),
+            "a directory without luma.db must skip, not open a fresh database"
+        );
+
+        std::fs::File::create(dir.join("luma.db")).unwrap();
+        assert!(
+            legacy_db_if_present(dir.clone()).is_some(),
+            "an existing luma.db must still be probed"
+        );
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     #[test]
     fn test_session_serialization() {
-        let db = Database::new(PathBuf::from(dirs_next()));
+        let Some(db) = legacy_db_if_present(PathBuf::from(dirs_next())) else {
+            return;
+        };
         let sessions = db.load_sessions();
 
         let json = serde_json::to_string_pretty(&sessions[0]).unwrap();
@@ -1116,7 +1153,9 @@ mod tests {
 
     #[test]
     fn test_load_sessions_from_existing_db() {
-        let db = Database::new(PathBuf::from(dirs_next()));
+        let Some(db) = legacy_db_if_present(PathBuf::from(dirs_next())) else {
+            return;
+        };
         let sessions = db.load_sessions();
         eprintln!("Found {} sessions", sessions.len());
         for s in &sessions {
@@ -1136,7 +1175,9 @@ mod tests {
 
     #[test]
     fn test_serialization_matches_frontend() {
-        let db = Database::new(PathBuf::from(dirs_next()));
+        let Some(db) = legacy_db_if_present(PathBuf::from(dirs_next())) else {
+            return;
+        };
         let sessions = db.load_sessions();
         let msgs = db.load_session_messages(&sessions[0].id);
 
